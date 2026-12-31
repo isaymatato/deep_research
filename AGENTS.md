@@ -26,6 +26,15 @@ in setup, so real model calls must be stubbed.
 - Classifier thresholds are calibrated later, never guessed.
 - Keep the public surface to what the plan lists.
 
+## Code
+
+Make the code and tests explain themselves. Treat a comment as a prompt to
+refactor: improve names, extract intent, add a test. Delete comments that
+narrate what the code does. Keep a brief comment only for context that cannot
+live in code or tests, such as an external URL, an upstream workaround, or a
+non-obvious invariant. Tool directives such as `# frozen_string_literal: true`
+stay. Put rationale in the commit body or plan.
+
 ## Tests
 
 Tests are documentation for the promises this gem adds. Before writing one,
