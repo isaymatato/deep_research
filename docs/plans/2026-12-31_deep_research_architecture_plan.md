@@ -756,18 +756,66 @@ deep_research/
 │           ├── coverage.rb              # outline coverage + contradiction pairs
 │           ├── routing.rb               # claim -> section, uncited paragraph -> source
 │           └── support.rb               # claim <-> snapshot passage
-├── test/                                # mirrors lib/
-├── deep_research.gemspec                # spec.files: lib/**/* already ships prompts
+├── test/
+│   ├── test_helper.rb                   # minitest/autorun, ruby_llm/test_helper, support fakes, prevent_stray_requests
+│   ├── support/
+│   │   ├── fake_search.rb               # < DeepResearch::Search
+│   │   └── fake_reader.rb               # < DeepResearch::Reader
+│   └── deep_research/                   # mirrors lib/, one *_test.rb per file
+├── script/
+│   └── live_smoke.rb                    # opt-in real-model smoke (RUBY_LLM_LIVE=1)
+├── eval/                                # opt-in RubyLLM::Evaluation datasets and checks
+├── Rakefile                             # Minitest::TestTask; default: :test; live/eval tasks
+├── deep_research.gemspec                # spec.files: lib/**/* ships prompts; dev deps minitest, rake
 ├── Gemfile
 ├── README.md
 ├── CHANGELOG.md
 └── LICENSE.txt
 ```
 
-Each Ruby file gets exactly one test file under `test/`, with fake
-search/reader subclasses, fake judges, and a fake LLM (no network in the
-unit test suite). Add a prompt smoke test that renders every prompt file
-(catches missing partials and broken ERB).
+### Testing
+
+- Minitest (`Minitest::Test`, `assert_*`) — Rails 8 default, low dependency,
+  no DSL. Runtime dependency stays RubyLLM only.
+- Use `RubyLLM::TestHelper` for model and judge calls: `stub_replies`,
+  `stub_judge`, `assert_llm_requested`, `assert_no_llm_requests`. It runs
+  our real pipeline and schemas with only the provider boundary stubbed.
+- `test/test_helper.rb` requires `bundler/setup`, `minitest/autorun`,
+  `ruby_llm/test_helper`, the gem, and `test/support/`; it includes
+  `RubyLLM::TestHelper` and calls `prevent_stray_requests` in setup so the
+  unit suite never reaches a provider or needs an API key.
+- `test/support/` holds only our own seams: `FakeSearch < Search`,
+  `FakeReader < Reader` (TestHelper does not stub `RubyLLM.search` /
+  `RubyLLM.fetch`).
+- `Rakefile` uses `Minitest::TestTask.create` (`test`, `test:cmd`,
+  `test:isolated`, `test:slow`); `bundle exec rake test` runs the suite.
+- Tests mirror `lib/` one-to-one (`test/deep_research/..._test.rb`). Every
+  commit adds or updates its tests.
+- `test/deep_research/prompts_smoke_test.rb` renders every prompt file to
+  catch missing partials and broken ERB. No network, database, Rails, or
+  mock/factory libraries in unit tests.
+
+### Live testing
+
+Unit tests are hermetic; real-model checks are separate and opt-in.
+
+- `script/live_smoke.rb` runs `DeepResearch.research` against real
+  providers from the repo (`bundle exec ruby script/live_smoke.rb "question"`);
+  the Gemfile's `gemspec` points at our code, so no consumer app is needed.
+  Gate on `RUBY_LLM_LIVE=1`; without it, skip.
+- Use a tiny capped budget (`max_rounds: 1`, `max_researchers: 1`,
+  `max_sources: 3`, `max_cost: 0.25`, `max_seconds: 120`), write output to
+  `tmp/live/` (gitignored), read keys from ENV, print no secrets.
+- Assert structure, not prose: report status, non-empty markdown, citation
+  `source_id`s exist, each `quote` appears in its snapshot (normalized),
+  usage tokens > 0, sources <= cap. Run after prompt/model/classifier
+  changes and before tagging.
+- `eval/` holds `RubyLLM::Evaluation` classes with small YAML datasets for
+  real-model behavior and later threshold calibration; run via an explicit
+  `rake eval` task, never in the default unit suite; use `evaluator false`
+  or a cheap grader to bound cost.
+- Use VCR cassettes only for direct HTTP adapters if we add any later, with
+  strict request matching. RubyLLM model calls are covered by TestHelper.
 
 ---
 
@@ -871,22 +919,43 @@ Verification is classifier-first; the lead model is only the fallback.
 
 ---
 
-## Build order
+## Road to 0.1.0
 
-1. **0.1.0** — Configuration, Budget, Search::Result/Source/Citation/Usage/Report,
-   SourceRegistry, abstract `Search`/`Reader` base classes with default
-   `Search::RubyLLM`/`Reader::RubyLLM` subclasses, required classifier
-   (`DeepResearch::Judges`: Scope, Relevance, Sufficiency, Coverage, Routing,
-   Support — `RubyLLM::Judge` subclasses with LLM escalation for the
-   mid-band/errors), Researcher/Scope/Plan/GapCheck/Write/Verify stages,
-   stepwise `ResearchRun` (`start`, `find`, `step`, `report`) with
-   `Persistence::Memory` and the persistence adapter contract, sync
-   `DeepResearch.research` built on it, tests with fake search/reader
-   subclasses and fake judges.
-2. **0.2.0** — `Persistence::Models`, `RunRecord`/`ArtifactRecord` mixins,
-   optional Rails generator scaffolding app-owned migrations/models + step
-   job + stale-run reconciler (job-per-step and/or `ActiveJob::Continuable`),
-   vendor subclass recipes (Tavily/Exa/SearXNG search, Jina/Firecrawl
-   reader), progress callbacks, claim-routing/dedupe refinements.
-3. **0.3.0** — `RubyLLM::Evaluation` eval harness + pre-registered threshold
-   calibration, budget presets, dynamic outline update as evidence arrives.
+Build in small, self-contained commits: each adds one architectural piece
+with its tests, leaves the suite green, and fits one sitting — roughly
+≤150 non-test LOC and 20–40 minutes of reading. Split a commit that grows
+past that. Tag 0.1.0 when the series is complete.
+
+| # | Commit | Adds |
+|---|---|---|
+| 1 | `chore: scaffold gem and Minitest harness` | gemspec (Ruby >= 3.2; minitest, rake dev deps), entry point, version, errors, test_helper (RubyLLM::TestHelper + prevent_stray_requests), Rakefile, smoke test |
+| 2 | `feat: configuration and errors` | Configuration settings, ConfigurationError, tests |
+| 3 | `feat: budget caps and guard` | Budget (rounds, researchers, calls, sources, tokens, cost, seconds; remaining?/exhausted?), tests |
+| 4 | `feat: report value objects` | Report, Citation, Source, Usage Data objects; lean to_h, include_snapshots, from_h; tests |
+| 5 | `feat: Search and Reader contracts` | abstract Search/Reader bases, Search::Result, subclass validation, tests |
+| 6 | `feat: default RubyLLM search and reader adapters` | Search::RubyLLM, Reader::RubyLLM, provider resolution, tests with stubbed RubyLLM |
+| 7 | `feat: source registry` | URL normalization, dedupe, stable ids, register/find, snapshot hooks, tests |
+| 8 | `feat: persistence contract with memory store` | Persistence::Memory control-state + write-once artifacts + claims, tests |
+| 9 | `feat: prompt renderer helper` | Prompts registers app root, memoizes static prompts; shared partials + first prompt; smoke test |
+| 10 | `feat: scope stage gated by Scope classifier` | Judges::Scope, Stages::Scope, prompt, skip-LLM and rewrite paths, tests |
+| 11 | `feat: plan stage with subtask dedupe` | Judges::Relevance overlap, Stages::Plan, prompt, tests |
+| 12 | `feat: researcher searches and reads one subtask` | Stages::Researcher skeleton: queries → Search → registry → Reader snapshot, tests |
+| 13 | `feat: classifier gates for research results, pages, and chunks` | Relevance questions/thresholds/filtering, prompts, tests |
+| 14 | `feat: researcher extracts claims and checks sufficiency` | Sufficiency judge, extract/follow-up prompts, claim dedupe, findings, tests |
+| 15 | `feat: gap check with coverage classifier` | Judges::Coverage, Stages::GapCheck, prompt, tests |
+| 16 | `feat: write stage with routing and citation repair` | Judges::Routing, Stages::Write, prompt, uncited check, tests |
+| 17 | `feat: verify stage with quote check and Support fallback` | Judges::Support, Stages::Verify, prompt, verified citations, tests |
+| 18 | `feat: pipeline orchestration` | Pipeline runs stages in order, gap loop, parallel researchers/budget checks, tests |
+| 19 | `feat: ResearchRun state machine` | start/find/step/finished?/status/report; control state vs artifacts; budget across steps; tests |
+| 20 | `feat: synchronous DeepResearch.research` | research convenience loops ResearchRun over Memory; end-to-end test with TestHelper + fake adapters |
+| 21 | `test: add opt-in live smoke script and eval dataset` | `script/live_smoke.rb` (RUBY_LLM_LIVE gate, capped budget, structural assertions), initial `eval/` case, `rake live`/`rake eval` tasks |
+| 22 | `feat: model-backed persistence adapter` | Persistence::Models over duck-typed runs:/artifacts: classes; boot validation; tests |
+| 23 | `feat: RunRecord and ArtifactRecord mixins` | AR-style mixins, column validation, tests |
+| 24 | `feat: Rails generator for tables, step job, and reconciler` | app-owned migrations/models, ResearchStepJob, ResumeStalledRunsJob templates; generator tests |
+
+### After 0.1.0
+
+Vendor subclass recipes (Tavily/Exa/SearXNG search; Jina/Firecrawl reader),
+progress callbacks, claim-routing/dedupe refinements, `RubyLLM::Evaluation`
+harness + pre-registered threshold calibration, budget presets, dynamic
+outline update as evidence arrives.
