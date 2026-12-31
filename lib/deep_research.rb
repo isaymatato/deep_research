@@ -4,6 +4,7 @@ require "ruby_llm"
 
 require_relative "deep_research/version"
 require_relative "deep_research/errors"
+require_relative "deep_research/budget"
 require_relative "deep_research/configuration"
 
 module DeepResearch
