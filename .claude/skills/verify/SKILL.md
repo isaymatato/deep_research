@@ -5,18 +5,19 @@ description: Run deep_research checks and diagnose failures. Use before committi
 
 # Verify changes
 
-Run the checks from the repository root. The gem needs Ruby >= 3.2
-(`Data.define`); the default local Ruby is older, so select 3.3.4:
+Run the checks from the repository root. The gemspec requires Ruby >= 3.3
+(`Data.define`); use the version in `.ruby-version` when the active Ruby is
+older.
 
 ```sh
-RBENV_VERSION=3.3.4 bin/ci
+bin/ci
 ```
 
 `bin/ci` runs the test suite, then builds the gem. For a focused failure, run
 one file first:
 
 ```sh
-RBENV_VERSION=3.3.4 bundle exec ruby -Ilib -Itest test/deep_research/budget_test.rb
+bundle exec ruby -Ilib -Itest test/deep_research/budget_test.rb
 ```
 
 ## If a test fails

@@ -3,7 +3,7 @@
 Status: living plan — delete this file when the implementation lands.
 Date: 2026-12-31
 RubyLLM target: 2.3.0 (latest, released 2026-12-23)
-Ruby target: >= 3.2 (`Data.define`; bump the gemspec when implementing)
+Ruby target: >= 3.3 (`Data.define`)
 
 Deep research reports for RubyLLM. Hand it a question, get back a `Report`
 value object: markdown, verified citations, sources, usage. The gem has no
@@ -928,7 +928,7 @@ past that. Tag 0.1.0 when the series is complete.
 
 | # | Commit | Adds |
 |---|---|---|
-| 1 | `chore: scaffold gem and Minitest harness` | gemspec (Ruby >= 3.2; minitest, rake dev deps), entry point, version, errors, test_helper (RubyLLM::TestHelper + prevent_stray_requests), Rakefile, smoke test |
+| 1 | `chore: scaffold gem and Minitest harness` | gemspec (Ruby >= 3.3; minitest, rake dev deps), entry point, version, errors, test_helper (RubyLLM::TestHelper + prevent_stray_requests), Rakefile, smoke test |
 | 2 | `feat: configuration and errors` | Configuration settings, ConfigurationError, tests |
 | 3 | `feat: budget caps and guard` | Budget (rounds, researchers, calls, sources, tokens, cost, seconds; remaining?/exhausted?), tests |
 | 4 | `feat: report value objects` | Report, Citation, Source, Usage Data objects; lean to_h, include_snapshots, from_h; tests |

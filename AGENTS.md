@@ -7,12 +7,12 @@ commit.
 
 ## Commands
 
-The gem requires Ruby >= 3.2 (`Data.define`). The default local Ruby is
-older, so select 3.3.4 explicitly:
+The gemspec requires Ruby >= 3.3 (`Data.define`). Use the version in
+`.ruby-version` when the active Ruby is older.
 
-- Tests: `RBENV_VERSION=3.3.4 bundle exec rake test`
-- Local checks: `RBENV_VERSION=3.3.4 bin/ci` (tests, then gem build)
-- One test file: `RBENV_VERSION=3.3.4 bundle exec ruby -Ilib -Itest <file>`
+- Tests: `bundle exec rake test`
+- Local checks: `bin/ci` (tests, then gem build)
+- One test file: `bundle exec ruby -Ilib -Itest <file>`
 
 Minitest tests include `RubyLLM::TestHelper`; `prevent_stray_requests` runs
 in setup, so real model calls must be stubbed.
