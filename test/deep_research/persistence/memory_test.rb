@@ -49,4 +49,37 @@ class PersistenceMemoryTest < DeepResearchTestCase
     assert_nil memory.subtask(run.id, 99)
     assert_raises(KeyError) { memory.subtasks_for("missing") }
   end
+
+  def test_adds_sources_with_normalized_urls_and_dedupe
+    memory = DeepResearch::Persistence::Memory.new
+    run = memory.create_run(question: "Q")
+    first = memory.add_source(run.id, url: "HTTP://Example.COM:80/a#frag", title: "Example")
+    duplicate = memory.add_source(run.id, url: "http://example.com/a", title: "Other")
+    second = memory.add_source(run.id, url: "https://example.com/b")
+
+    assert_equal 1, first.id
+    assert_equal "http://example.com/a", first.url
+    assert_equal first, duplicate
+    assert_equal 2, second.id
+    assert_equal [first, second], memory.source_metadata(run.id)
+    assert_equal first, memory.source(run.id, 1)
+    assert_nil memory.source(run.id, 99)
+    assert_raises(KeyError) { memory.add_source("missing", url: "https://example.com") }
+  end
+
+  def test_writes_snapshots_once_and_reads_them_separately
+    memory = DeepResearch::Persistence::Memory.new
+    run = memory.create_run(question: "Q")
+    source = memory.add_source(run.id, url: "https://example.com", title: "Example")
+    fetched_at = Time.utc(2026, 1, 2)
+    text = memory.write_snapshot(run.id, source.id, "# Body", fetched_at: fetched_at)
+
+    assert_equal "# Body", text
+    assert_equal "# Body", memory.read_snapshot(run.id, source.id)
+    assert_equal fetched_at, memory.source(run.id, source.id).fetched_at
+    assert_equal text, memory.write_snapshot(run.id, source.id, "# Body")
+    assert_raises(ArgumentError) { memory.write_snapshot(run.id, source.id, "different") }
+    assert_raises(KeyError) { memory.write_snapshot(run.id, 999, "text") }
+    assert_nil memory.read_snapshot(run.id, 999)
+  end
 end

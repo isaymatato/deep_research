@@ -6,6 +6,20 @@ module DeepResearch
   class SourceRegistry # :nodoc:
     Entry = Data.define(:id, :url, :title, :fetched_at, :snapshot_text)
 
+    def self.normalize_url(url)
+      uri = URI.parse(url.to_s.strip)
+      raise ArgumentError, "source URL must be http(s): #{url.inspect}" unless uri.is_a?(URI::HTTP) && uri.host
+
+      uri.scheme = uri.scheme.downcase
+      uri.host = uri.host.downcase
+      uri.port = nil if uri.port == uri.default_port
+      uri.fragment = nil
+      uri.path = "/" if uri.path.empty?
+      uri.to_s
+    rescue URI::InvalidURIError
+      raise ArgumentError, "invalid source URL: #{url.inspect}"
+    end
+
     def initialize
       @entries = {}
       @ids_by_url = {}
@@ -45,17 +59,7 @@ module DeepResearch
     private
 
     def normalize_url(url)
-      uri = URI.parse(url.to_s.strip)
-      raise ArgumentError, "source URL must be http(s): #{url.inspect}" unless uri.is_a?(URI::HTTP) && uri.host
-
-      uri.scheme = uri.scheme.downcase
-      uri.host = uri.host.downcase
-      uri.port = nil if uri.port == uri.default_port
-      uri.fragment = nil
-      uri.path = "/" if uri.path.empty?
-      uri.to_s
-    rescue URI::InvalidURIError
-      raise ArgumentError, "invalid source URL: #{url.inspect}"
+      self.class.normalize_url(url)
     end
   end
 end

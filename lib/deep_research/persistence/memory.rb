@@ -8,6 +8,9 @@ module DeepResearch
       def initialize
         @runs = {}
         @subtasks = {}
+        @sources = Hash.new { |hash, run_id| hash[run_id] = {} }
+        @snapshots = {}
+        @next_source_ids = Hash.new(0)
       end
 
       def create_run(question:, clarifications: {})
@@ -59,6 +62,47 @@ module DeepResearch
         subtasks_for(run_id).find { |item| item.id == subtask_id }
       end
 
+      def add_source(run_id, url:, title: nil)
+        fetch_run(run_id)
+        normalized = SourceRegistry.normalize_url(url)
+        existing = @sources[run_id].values.find { |source| source.url == normalized }
+        return existing if existing
+
+        id = (@next_source_ids[run_id] += 1)
+        source = Source.new(id: id, url: normalized, title: title, fetched_at: nil)
+        @sources[run_id][id] = source
+      end
+
+      def source_metadata(run_id)
+        fetch_run(run_id)
+        @sources[run_id].values.freeze
+      end
+
+      def source(run_id, source_id)
+        fetch_run(run_id)
+        @sources[run_id][source_id]
+      end
+
+      def write_snapshot(run_id, source_id, text, fetched_at: Time.now.utc)
+        source = fetch_source(run_id, source_id)
+        key = [run_id, source_id]
+        if @snapshots.key?(key)
+          existing = @snapshots.fetch(key)
+          return existing if existing == text
+
+          raise ArgumentError, "snapshot already stored for source #{source_id}"
+        end
+
+        stored = text.to_s.dup.freeze
+        @snapshots[key] = stored
+        @sources[run_id][source_id] = source.with(fetched_at: fetched_at)
+        stored
+      end
+
+      def read_snapshot(run_id, source_id)
+        @snapshots[[run_id, source_id]]
+      end
+
       def update_status(run_id, status)
         update_run(run_id, status: status)
       end
@@ -81,6 +125,11 @@ module DeepResearch
 
       def fetch_run(run_id)
         @runs.fetch(run_id)
+      end
+
+      def fetch_source(run_id, source_id)
+        fetch_run(run_id)
+        @sources[run_id].fetch(source_id)
       end
 
       def freeze_value(value)

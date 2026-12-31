@@ -17,6 +17,7 @@ require_relative "deep_research/usage"
 require_relative "deep_research/report"
 require_relative "deep_research/persistence/run"
 require_relative "deep_research/persistence/subtask"
+require_relative "deep_research/persistence/source"
 require_relative "deep_research/persistence/memory"
 
 module DeepResearch
