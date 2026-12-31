@@ -32,13 +32,14 @@ below).
 ```ruby
 # config/initializers/deep_research.rb — or at the top of a plain Ruby script
 DeepResearch.configure do |config|
-  # LLM calls go through RubyLLM. Unset models fall back to RubyLLM's default;
-  # set separate models per role to keep cost down.
-  config.lead_model       = "..."   # scope, plan, gap check, write
-  config.researcher_model = "..."   # follow-up queries + claim extraction inside each researcher
-  config.verifier_model   = "..."   # LLM fallback for mid-band claim checks, rewrites
-  # Classifier (required) — every closed mechanical decision: triage, coverage,
-  # sufficiency, claim support. Any judgment provider works: Jev (TypeSafe or
+  # Two chat models. Unset models fall back to RubyLLM's default; a cheaper
+  # researcher model keeps the high-volume work cheap.
+  config.lead_model       = "..."   # scope, plan, gap check, write, verify fallback + rewrites
+  config.researcher_model = "..."   # follow-up queries + claim extraction
+
+  # Classifier (required): every closed decision — triage, coverage,
+  # sufficiency, claim support (verification is classifier-first; the lead
+  # model is only the fallback). Any judgment provider works: Jev (TypeSafe or
   # OpenRouter), Clef (OpenRouter or local Ollama), OpenAI/Gemini Decisions,
   # Perplexity. Unset -> RubyLLM's default judgment model; no judgment-capable
   # provider -> ConfigurationError before the run starts.
@@ -148,7 +149,7 @@ Notes:
 
 - `RubyLLM.fetch` runs on provider servers, so the app never connects to a
   model-chosen URL (no SSRF surface). Only public pages; returned markdown is
-  not guaranteed complete or untruncated — the verifier treats "not found"
+  not guaranteed complete or untruncated — verification treats "not found"
   as unverified, not false.
 - Search hits carry snippets, not page text — the registry still calls the
   reader to snapshot pages before verification.
@@ -309,7 +310,7 @@ Finding { claims: [{claim, source_ids, quote}], open_questions: [] }
 
 - **SourceRegistry** — every search hit and fetched page goes through it:
   normalize URL, dedupe, assign a stable integer id, keep the fetched text
-  snapshot. Writers and verifiers may only reference ids that exist in the
+  snapshot. Findings and reports may only reference ids that exist in the
   registry; a post-processor rejects unknown ids.
 - **Budget guard** — checked between stages and inside tool loops. When a cap
   is hit, research stops and the run enters a forced "write with what you
@@ -398,7 +399,7 @@ skipped — it never fails open into a pass or a drop.
 | **Researcher: claim dedupe** | — | `Relevance`: pairwise duplicate claims collapse | — |
 | **Gap check** | brief + outline + findings → covered / gaps / contradictions | `Coverage`: probability per outline section that findings cover it; contradictions on candidate claim pairs | gap subtasks only when coverage fails; contradiction wording |
 | **Write** | outline + findings → markdown | `Routing`: claim → section; best source for an uncited paragraph | the prose |
-| **Verify** | per claim: supported? keep / drop / rewrite | `Support`: probability per claim that the cited snapshot passage supports it; one call per snapshot, one question per claim. High → keep; low → drop | mid-band check, and every rewrite |
+| **Verify** | per claim: supported? keep / drop / rewrite | `Support`: probability per claim that the cited snapshot passage supports it; one call per snapshot, one question per claim. High → keep; low → drop | lead model: mid-band check + rewrites |
 | **Report** | — | — | — (mechanical: assembly, ids, status, usage) |
 
 All judges are `RubyLLM::Judge` subclasses in `DeepResearch::Judges` — six
@@ -424,7 +425,7 @@ Thresholds are config defaults, calibrated on the eval set, never guessed.
 - **Respect input caps** — 30k chars; Jev refused dense CSV at 40–44k. Chunk.
 - **Retry timeouts/429s, then escalate** (18 open timeouts in 708 measured
   calls). Check `Refusal` answers. Never fail open: a failed `Support` runs
-  the verifier; it does not keep the claim.
+  the LLM fallback; it does not keep the claim.
 - **Cheap and fast enough to gate everything** — $0.00002–$0.00081/call
   (mean ≈ $0.0001), p50 0.26s / p99 0.89s.
 - **A probability is a gate, not evidence.** The snapshot and exact quote
@@ -491,7 +492,7 @@ Gaps confirmed by the docs/source check:
 | **Researcher** (xN) | one subtask | `{ claims: [{claim, source_ids[], quote}], open_questions[] }` | researcher |
 | **Gap check** | brief, outline, findings | `{ covered, gaps: [{objective, reason}], contradictions[] }` | lead |
 | **Write** | outline + findings + sources | markdown, sections in outline order, `[id]` citations | lead |
-| **Verify** | claims + source snapshots | `{ claim, source_id, supported, quote, verdict: keep/drop/rewrite }` | verifier |
+| **Verify** | claims + source snapshots | `{ claim, source_id, supported, quote, verdict: keep/drop/rewrite }` | lead |
 
 Stage notes:
 
@@ -521,8 +522,8 @@ Stage notes:
   picks a source before any LLM rewrite.
 - **Verify** runs a programmatic quote check, then `Judges::Support` per
   claim against its snapshot passage. High-confidence keep; low-confidence
-  drop; the mid-band goes to the verifier LLM, which also rewrites
-  unsupported claims. "Not found" items are listed in the report.
+  drop; the mid-band goes to the lead model, which also rewrites unsupported
+  claims. "Not found" items are listed in the report.
 
 ---
 
@@ -618,17 +619,18 @@ reported by RubyLLM.
 
 ## Verification checks
 
+Verification is classifier-first; the lead model is only the fallback.
+
 - **Mechanical**: exact quote present in the snapshot (normalized whitespace
   and case); citations to unknown/unread source ids; paragraphs with no
   citations; outline sections with no content.
 - **Classifier** (`Judges::Support`): probability that the cited snapshot
   passage supports the claim; high-confidence keep, low-confidence drop,
   mid-band escalates.
-- **LLM** (cheap verifier model): mid-band claims and every rewrite — does
+- **LLM fallback** (lead model): mid-band claims and every rewrite — does
   the passage support the claim? Keep, drop, or rewrite.
 - **Classifier** (`Judges::Coverage`): candidate claim pairs flagged as
-  contradictions for the verifier/writer; never auto-resolved by probability
-  alone.
+  contradictions for the writer; never auto-resolved by probability alone.
 
 ---
 
