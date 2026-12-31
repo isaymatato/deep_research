@@ -412,6 +412,12 @@ it to completion in-process.
   `save_usage`, `claim_run`, and `release_claim`. Snapshots and findings are
   written once as frozen values and loaded whole only by the step that
   needs them.
+- IDs are opaque adapter-issued values. The gem never generates or parses
+  UUIDs, integers, or other primary keys: `Persistence::Models` returns the
+  consumer model's primary key, while `Persistence::Memory` uses opaque
+  handles or an injected `id_generator` for synchronous runs and tests.
+  Tests assert identity stability rather than format; report citation
+  labels stay separate from storage IDs.
 - Validate injected models at configure time (boot in Rails): required
   methods must respond; ActiveRecord mixins also check required columns.
   Fail with `ConfigurationError` naming what is missing.
@@ -929,7 +935,8 @@ Verification is classifier-first; the lead model is only the fallback.
    job-per-step, or both.
 8. **Record and artifact contracts.** Freeze record fields and the status
    vocabulary, and decide artifact key scheme (`sources/<id>`,
-   `findings/<id>`). Decide snapshot storage (artifact table text vs
+   `findings/<id>`). Keep storage IDs opaque and report citation labels
+   separate. Decide snapshot storage (artifact table text vs
    ActiveStorage/S3), retention/cleanup, and size guidance for custom
    stores. Validate injected models at boot for required methods/columns.
 9. **Eval.** Small eval set of real questions graded with `RubyLLM::Evaluation`
@@ -955,7 +962,7 @@ short commit SHA in the Commit column.
 | 5 | `feat: Search and Reader contracts` — shipped (`08515ec`) | abstract Search/Reader bases, Search::Result, subclass validation, tests |
 | 6 | `feat: default RubyLLM search and reader adapters` — shipped (`ba85b4d`) | Search::RubyLLM, Reader::RubyLLM delegating provider selection to RubyLLM, tests with stubbed RubyLLM |
 | 7 | `feat: source registry` — shipped (`0c956be`) | URL normalization, dedupe, stable ids, register/find, snapshot hooks, tests |
-| 8a | `feat: add run and subtask records with memory persistence` | immutable Run/Subtask records, granular run/subtask persistence, tests |
+| 8a | `feat: add run and subtask records with memory persistence` | immutable Run/Subtask records, granular run/subtask persistence, opaque adapter-issued ids, tests |
 | 8b | `feat: add source and snapshot persistence to memory store` | immutable source metadata, URL dedupe, write-once snapshots, tests |
 | 8c | `feat: add findings persistence to memory store` | immutable Claim/Findings records per subtask, write-once, tests |
 | 8d | `feat: add run claims to memory persistence` | token/lease claims, release, expired claims, tests |

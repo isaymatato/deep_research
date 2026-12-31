@@ -42,13 +42,15 @@ class PersistenceMemoryTest < DeepResearchTestCase
       ]
     )
 
-    assert_equal [1, 2], saved.map(&:id)
+    assert_equal 2, saved.size
+    refute_equal saved.first.id, saved.last.id
     assert_equal "One", saved.first.objective
     assert_equal ["B", "O", ["q1"]], [saved.first.boundaries, saved.first.expected_output, saved.first.initial_queries]
     assert_equal [{ section: "A" }], @memory.load_run(run.id).outline
     assert_equal saved, @memory.subtasks_for(run.id)
-    assert_equal "Two", @memory.subtask(run.id, 2).objective
-    assert_nil @memory.subtask(run.id, 99)
+    assert_equal "Two", @memory.subtask(run.id, saved.last.id).objective
+    missing = Object.new
+    assert_nil @memory.subtask(run.id, missing)
     assert_raises(KeyError) { @memory.subtasks_for("missing") }
   end
 
@@ -58,14 +60,23 @@ class PersistenceMemoryTest < DeepResearchTestCase
     duplicate = @memory.add_source(run.id, url: "http://example.com/a", title: "Other")
     second = @memory.add_source(run.id, url: "https://example.com/b")
 
-    assert_equal 1, first.id
-    assert_equal "http://example.com/a", first.url
     assert_equal first, duplicate
-    assert_equal 2, second.id
+    assert_equal "http://example.com/a", first.url
+    refute_equal first.id, second.id
     assert_equal [first, second], @memory.source_metadata(run.id)
-    assert_equal first, @memory.source(run.id, 1)
-    assert_nil @memory.source(run.id, 99)
+    assert_equal first, @memory.source(run.id, first.id)
+    assert_nil @memory.source(run.id, Object.new)
     assert_raises(KeyError) { @memory.add_source("missing", url: "https://example.com") }
+  end
+
+  def test_accepts_custom_id_generator
+    ids = ["run-id", "subtask-id", "source-id"].each
+    memory = DeepResearch::Persistence::Memory.new(id_generator: -> { ids.next })
+    run = memory.create_run(question: "Q")
+    subtask = memory.save_plan(run.id, outline: [], subtasks: [{ objective: "One" }]).first
+    source = memory.add_source(run.id, url: "https://example.com")
+
+    assert_equal ["run-id", "subtask-id", "source-id"], [run.id, subtask.id, source.id]
   end
 
   def test_writes_snapshots_once_and_reads_them_separately
@@ -79,25 +90,27 @@ class PersistenceMemoryTest < DeepResearchTestCase
     assert_equal fetched_at, @memory.source(run.id, source.id).fetched_at
     assert_equal text, @memory.write_snapshot(run.id, source.id, "# Body")
     assert_raises(ArgumentError) { @memory.write_snapshot(run.id, source.id, "different") }
-    assert_raises(KeyError) { @memory.write_snapshot(run.id, 999, "text") }
-    assert_nil @memory.read_snapshot(run.id, 999)
+    missing = Object.new
+    assert_raises(KeyError) { @memory.write_snapshot(run.id, missing, "text") }
+    assert_nil @memory.read_snapshot(run.id, missing)
   end
 
   def test_writes_findings_once_per_subtask
     run = @memory.create_run(question: "Q")
-    @memory.save_plan(run.id, outline: [], subtasks: [{ objective: "One" }, { objective: "Two" }])
-    claim = DeepResearch::Persistence::Claim.new(claim: "Ruby 4 released", quote: "Ruby 4.0", source_id: 1)
+    subtasks = @memory.save_plan(run.id, outline: [], subtasks: [{ objective: "One" }, { objective: "Two" }])
+    source = @memory.add_source(run.id, url: "https://example.com")
+    claim = DeepResearch::Persistence::Claim.new(claim: "Ruby 4 released", quote: "Ruby 4.0", source_id: source.id)
     findings = DeepResearch::Persistence::Findings.new(claims: [claim], open_questions: ["What changed?"])
     empty = DeepResearch::Persistence::Findings.new
 
-    saved = @memory.write_findings(run.id, 1, findings)
+    saved = @memory.write_findings(run.id, subtasks.first.id, findings)
 
     assert_equal findings, saved
-    assert_equal findings, @memory.read_findings(run.id, 1)
-    assert_nil @memory.read_findings(run.id, 2)
-    assert_equal saved, @memory.write_findings(run.id, 1, findings)
-    assert_raises(ArgumentError) { @memory.write_findings(run.id, 1, empty) }
-    assert_raises(KeyError) { @memory.write_findings(run.id, 99, empty) }
+    assert_equal findings, @memory.read_findings(run.id, subtasks.first.id)
+    assert_nil @memory.read_findings(run.id, subtasks.last.id)
+    assert_equal saved, @memory.write_findings(run.id, subtasks.first.id, findings)
+    assert_raises(ArgumentError) { @memory.write_findings(run.id, subtasks.first.id, empty) }
+    assert_raises(KeyError) { @memory.write_findings(run.id, Object.new, empty) }
   end
 
   def test_claims_are_exclusive_renewable_and_releasable

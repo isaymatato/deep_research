@@ -1,23 +1,21 @@
 # frozen_string_literal: true
 
-require "securerandom"
-
 module DeepResearch
   module Persistence
     class Memory
-      def initialize
+      def initialize(id_generator: -> { Object.new })
+        @id_generator = id_generator
         @runs = {}
         @subtasks = {}
         @sources = Hash.new { |hash, run_id| hash[run_id] = {} }
         @snapshots = {}
         @findings = {}
         @claims = {}
-        @next_source_ids = Hash.new(0)
         @mutex = Mutex.new
       end
 
       def create_run(question:, clarifications: {})
-        id = SecureRandom.uuid
+        id = next_id
         run = Run.new(
           id: id,
           question: question,
@@ -42,10 +40,10 @@ module DeepResearch
 
       def save_plan(run_id, outline:, subtasks:)
         update_run(run_id, outline: freeze_value(outline))
-        saved = subtasks.each_with_index.map do |attributes, index|
+        saved = subtasks.map do |attributes|
           attributes = attributes.transform_keys(&:to_sym)
           Subtask.new(
-            id: index + 1,
+            id: next_id,
             objective: attributes.fetch(:objective),
             boundaries: attributes[:boundaries],
             expected_output: attributes[:expected_output],
@@ -71,9 +69,8 @@ module DeepResearch
         existing = @sources[run_id].values.find { |source| source.url == normalized }
         return existing if existing
 
-        id = (@next_source_ids[run_id] += 1)
-        source = Source.new(id: id, url: normalized, title: title, fetched_at: nil)
-        @sources[run_id][id] = source
+        source = Source.new(id: next_id, url: normalized, title: title, fetched_at: nil)
+        @sources[run_id][source.id] = source
       end
 
       def source_metadata(run_id)
@@ -191,6 +188,10 @@ module DeepResearch
         return value if value.nil? || value.frozen?
 
         value.dup.freeze
+      end
+
+      def next_id
+        @id_generator.call
       end
     end
   end
