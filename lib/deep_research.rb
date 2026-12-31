@@ -15,6 +15,9 @@ require_relative "deep_research/source"
 require_relative "deep_research/source_registry"
 require_relative "deep_research/usage"
 require_relative "deep_research/report"
+require_relative "deep_research/persistence/run"
+require_relative "deep_research/persistence/subtask"
+require_relative "deep_research/persistence/memory"
 
 module DeepResearch
   def self.config
