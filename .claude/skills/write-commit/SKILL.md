@@ -5,26 +5,25 @@ description: Write or review a commit message for deep_research. Use when commit
 
 # Write a commit
 
-One logical change per commit. The diff shows what changed; the message
-explains why it matters and what the code cannot.
+The diff shows what changed; the commit body explains the reasoning so other
+engineers can grok why the change exists.
 
 ## Subject
 
-- Conventional Commit: `type: imperative summary`, or `type!:` when breaking.
-- Present imperative: "Add", "Require", "Remove" — not "Added".
-- Short and specific: aim for 50 characters, stay under 72.
-- No trailing period.
+Conventional Commit subject in the present imperative, short, `!` when
+breaking.
 
 ## Body
 
-Always include a body. Use short paragraphs (one to three sentences each),
-wrapped near 72 characters, recording the thought process at the time:
+Always include a body. Use short paragraphs recording the thought process at
+the time:
 
 - The problem or constraint that made the change necessary.
 - Why this approach, and tradeoffs or consequences a reviewer should know.
 - References not obvious from the code: docs, standards, issues.
 
-Commit bodies are not change lists: do not retell the diff, list files, or
+The body is for other engineers to understand the reasoning behind the
+change. It is not a change list: do not retell the diff, list files, or
 enumerate what changed. Leave that to the diff. `Co-Authored-By` is for
 genuine human co-authors; never add a coding agent.
 

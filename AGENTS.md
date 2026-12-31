@@ -15,7 +15,8 @@ The gemspec requires Ruby >= 3.3 (`Data.define`). Use the version in
 - One test file: `bundle exec ruby -Ilib -Itest <file>`
 
 Minitest tests include `RubyLLM::TestHelper`; `prevent_stray_requests` runs
-in setup, so real model calls must be stubbed.
+in setup, so real model calls must be stubbed. A stray-request error means a
+test hit an unstubbed model path.
 
 ## Constraints
 
@@ -46,13 +47,9 @@ ask: if our implementation changed in a plausible way, would this test fail?
   ancestry, or default `nil` values.
 - Delete tests that only exercise Ruby or a declaration. Prefer a small suite
   that reads in one sitting.
-- Background: Martin Fowler, "Tests as data"
-  (https://www.martinfowler.com/articles/tests-as-data.html) and Kent Beck,
-  "Passing Tests Bore Me"
-  (https://kentbeck.com/summaries/passing-tests-bore-me/).
 
-Use the `write-tests` skill when adding tests, and `verify` before committing.
-If your tool does not load project skills, read
+Use the `write-tests` skill for the canonical example and background
+references. If your tool does not load project skills, read
 `.claude/skills/<name>/SKILL.md` first.
 
 ## Commits
