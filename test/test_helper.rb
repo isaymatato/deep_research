@@ -26,15 +26,6 @@ class DeepResearchTestCase < Minitest::Test
     without_warnings { RubyLLM.define_singleton_method(operation, original) } if original
   end
 
-  def with_ruby_llm_config(overrides)
-    config = RubyLLM.config
-    previous = overrides.keys.to_h { |key| [key, config.public_send(key)] }
-    overrides.each { |key, value| config.public_send("#{key}=", value) }
-    yield
-  ensure
-    previous&.each { |key, value| config.public_send("#{key}=", value) }
-  end
-
   private
 
   def without_warnings

@@ -24,9 +24,9 @@ gem "deep_research"
 RubyLLM is a runtime dependency; configure your LLM provider there as usual
 (`RubyLLM.configure { |c| c.openai_api_key = ... }`, etc.). Search and page
 fetch default to RubyLLM's own provider-agnostic `RubyLLM.search` /
-`RubyLLM.fetch`, which use the configured keys of a search-capable provider
-(Perplexity, DeepSeek, Moonshot, Z.ai, Ollama Cloud — see "Search and reader"
-below).
+`RubyLLM.fetch`. Pick the provider in RubyLLM's config
+(`default_search_provider` / `default_fetch_provider`); RubyLLM owns the
+supported provider list — see "Search and reader" below.
 
 ### 2. Configure once
 
@@ -49,10 +49,9 @@ DeepResearch.configure do |config|
   # Search and reader default to DeepResearch::Search::RubyLLM and
   # DeepResearch::Reader::RubyLLM, which wrap RubyLLM.search / RubyLLM.fetch
   # (see "Search and reader" below). Pick the provider in RubyLLM's own
-  # config; unset, DeepResearch uses the first search/fetch-capable provider
-  # whose key is configured.
-  #   RubyLLM.configure { |c| c.default_search_provider = :perplexity }  # or :deepseek, :moonshot, :zai, :ollama_cloud
-  #   RubyLLM.configure { |c| c.default_fetch_provider  = :deepseek }    # any search provider except Perplexity
+  # config; if unset, RubyLLM.search / RubyLLM.fetch raise RubyLLM::ConfigurationError.
+  #   RubyLLM.configure { |c| c.default_search_provider = :perplexity }
+  #   RubyLLM.configure { |c| c.default_fetch_provider  = :deepseek }
   # Override with a subclass of DeepResearch::Search / DeepResearch::Reader:
   # config.search = MySearch.new
   # config.reader = MyReader.new
@@ -168,22 +167,24 @@ no provider-specific code in the gem:
 
 - **Default search** — `DeepResearch::Search::RubyLLM < DeepResearch::Search`
   wraps `RubyLLM.search(query, limit:)`, mapping `RubyLLM::WebSource` →
-  `Search::Result` (`title`, `url`, `snippet`, `published_on`). Search
-  providers:
-  `:perplexity`, `:deepseek`, `:moonshot`, `:zai`, `:ollama_cloud`.
+  `Search::Result` (`title`, `url`, `snippet`, `published_on`). RubyLLM owns
+  the supported search provider list.
 - **Default reader** — `DeepResearch::Reader::RubyLLM < DeepResearch::Reader`
   wraps `RubyLLM.fetch(url)`, returning
-  `{ title: page.title, text: page.markdown }`. Fetch providers: all search
-  providers except Perplexity.
+  `{ title: page.title, text: page.markdown }`. RubyLLM owns the
+  fetch-capable provider list.
 
 Provider resolution when `config.search` / `config.reader` are unset:
 
-1. Use `RubyLLM.config.default_search_provider` / `default_fetch_provider`
-   if set (RubyLLM has no built-in default).
-2. Otherwise pick the first search/fetch-capable provider whose key is
-   configured.
-3. Otherwise raise a `DeepResearch::ConfigurationError` naming the supported
-   providers and pointing at the Search/Reader base classes below.
+Default adapters delegate to `RubyLLM.search` / `RubyLLM.fetch` without a
+`provider:` argument. RubyLLM uses `default_search_provider` /
+`default_fetch_provider`; if neither is set, RubyLLM raises its own
+`RubyLLM::ConfigurationError`, which surfaces directly. DeepResearch does
+not enumerate provider slugs or auto-pick the first configured provider:
+that would duplicate RubyLLM's capability matrix, drift whenever RubyLLM
+adds or changes providers, reach into RubyLLM internals, and silently pick
+a vendor with cost, quality, and data-handling consequences. Set RubyLLM's
+default or assign a custom `Search`/`Reader` subclass instead.
 
 Notes:
 
@@ -594,10 +595,10 @@ Checked on RubyGems and the `crmne/ruby_llm` `v2.3.0` tag (released
 Gaps confirmed by the docs/source check:
 
 - Standalone search/fetch coverage is limited to the five providers above
-  (Perplexity, DeepSeek, Moonshot, Z.ai, Ollama Cloud) — not OpenAI,
-  Anthropic, Gemini, xAI, or Bedrock. A user with only those keys needs one
-  search-capable provider key or a custom `Search` subclass (document this
-  in the error message and README). `with_provider_tools(:web_search)` covers
+  — Perplexity, DeepSeek, Moonshot, Z.ai, and Ollama Cloud — not OpenAI,
+  Anthropic, Gemini, xAI, or Bedrock. A user with only those keys needs a
+  search/fetch-capable RubyLLM provider configured, or a custom
+  `Search`/`Reader` subclass. `with_provider_tools(:web_search)` covers
   provider-hosted search inside a chat for the others, but returns
   `response.web_sources`, not page text. `RubyLLM::Tools::Search` is the
   deferred tool-search helper, not web search.
@@ -885,13 +886,12 @@ Verification is classifier-first; the lead model is only the fallback.
    fan-out via Solid Queue/GoodJob batches if step time matters.
 3. **Citation rendering.** Inline `[id]` footnotes (matching registry ids) vs
    markdown links at the end. Start with `[id]` + a Sources section.
-4. **Provider resolution fallback.** When no search/fetch-capable provider key
-   is configured (e.g. only OpenAI/Anthropic/Gemini keys), is a clear
-   `ConfigurationError` naming the supported providers enough, or should the
-   researcher fall back to `with_provider_tools(:web_search)` for those
+4. **Hosted-search fallback.** When no RubyLLM search/fetch provider is
+   configured (e.g. only OpenAI/Anthropic/Gemini keys), RubyLLM's own
+   `ConfigurationError` surfaces directly — no automatic fallback. Should the
+   researcher later fall back to `with_provider_tools(:web_search)` for those
    providers (hosted sources only, no snapshots — breaks the registry's
-   verification path)? Start with the error + README note; revisit if demand
-   appears.
+   verification path)? Revisit if demand appears.
 5. **Vendor recipes.** Document Tavily/Exa/Brave/SearXNG (search) and
    Jina/Firecrawl/nokodown (reader) as subclasses of `DeepResearch::Search` /
    `DeepResearch::Reader` — not core files. Promote to optional classes only
@@ -934,7 +934,7 @@ short commit SHA in the Commit column.
 | 3 | `feat: budget caps and guard` — shipped (`7fcea23`) | Budget (rounds, researchers, calls, sources, tokens, cost, seconds; remaining?/exhausted?), tests |
 | 4 | `feat: report value objects` — shipped (`49bb483`) | Report, Citation, Source, Usage Data objects; lean to_h, include_snapshots, from_h; tests |
 | 5 | `feat: Search and Reader contracts` | abstract Search/Reader bases, Search::Result, subclass validation, tests |
-| 6 | `feat: default RubyLLM search and reader adapters` | Search::RubyLLM, Reader::RubyLLM, provider resolution, tests with stubbed RubyLLM |
+| 6 | `feat: default RubyLLM search and reader adapters` | Search::RubyLLM, Reader::RubyLLM delegating provider selection to RubyLLM, tests with stubbed RubyLLM |
 | 7 | `feat: source registry` | URL normalization, dedupe, stable ids, register/find, snapshot hooks, tests |
 | 8 | `feat: persistence contract with memory store` | Persistence::Memory control-state + write-once artifacts + claims, tests |
 | 9 | `feat: prompt renderer helper` | Prompts registers app root, memoizes static prompts; shared partials + first prompt; smoke test |
