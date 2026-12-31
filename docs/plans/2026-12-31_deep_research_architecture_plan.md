@@ -354,6 +354,29 @@ Finding { claims: [{claim, source_id, quote}], open_questions: [] }
 - **Tracing (optional)** — wrap the pipeline in
   `RubyLLM.workflow("DeepResearch", id: run.id) { |wf| wf.step("Scope") { ... } }`.
 
+### Prompts
+
+Prompt prose lives in files, not Ruby strings. Use RubyLLM's prompt
+renderer: ERB files under `lib/deep_research/prompts/`, registered as a
+`RubyLLM::Prompt.roots` entry when the gem loads. Lookup names mirror that
+directory (`stages/scope`, `shared/citation_rules`). A host app's
+`app/prompts` root is searched first, so an app overrides a prompt by
+creating the same relative path there.
+
+- Use `.txt.erb`. Keep always-there blocks in underscore partials
+  (`shared/_grounding_rules.txt.erb`, `shared/_citation_rules.txt.erb`)
+  composed with `render`.
+- Keep instruction files static — never interpolate the question, brief,
+  findings, chunks, or other run data. Pass those as user messages or
+  judge state.
+- Render static instructions once and memoize them in
+  `DeepResearch::Prompts`; render dynamic content per call.
+- Keep the stable prefix first and use RubyLLM prompt caching
+  (`with_caching`, `cache_until_here`) where the provider supports it.
+- Keep judge questions and options in the `RubyLLM::Judge` classes; the
+  DSL is their spec. Move a judge question into a prompt file only when
+  it outgrows a short typed question.
+
 ---
 
 ## Design rules
@@ -586,37 +609,70 @@ end
 ### Planned file layout
 
 ```
-lib/deep_research.rb
-lib/deep_research/configuration.rb
-lib/deep_research/budget.rb
-lib/deep_research/pipeline.rb
-lib/deep_research/research_run.rb
-lib/deep_research/report.rb
-lib/deep_research/source.rb
-lib/deep_research/citation.rb
-lib/deep_research/usage.rb
-lib/deep_research/hit.rb
-lib/deep_research/source_registry.rb
-lib/deep_research/stages/scope.rb
-lib/deep_research/stages/plan.rb
-lib/deep_research/stages/researcher.rb
-lib/deep_research/stages/gap_check.rb
-lib/deep_research/stages/write.rb
-lib/deep_research/stages/verify.rb
-lib/deep_research/search.rb              # abstract base: Search
-lib/deep_research/search/ruby_llm.rb     # default: Search::RubyLLM < Search
-lib/deep_research/reader.rb              # abstract base: Reader
-lib/deep_research/reader/ruby_llm.rb     # default: Reader::RubyLLM < Reader
-lib/deep_research/judges/scope.rb
-lib/deep_research/judges/relevance.rb      # hits, pages, chunks, subtask overlap, claim dupes
-lib/deep_research/judges/sufficiency.rb
-lib/deep_research/judges/coverage.rb       # outline coverage + contradiction pairs
-lib/deep_research/judges/routing.rb        # claim -> section, uncited paragraph -> source
-lib/deep_research/judges/support.rb        # claim <-> snapshot passage
+deep_research/
+├── lib/
+│   ├── deep_research.rb
+│   └── deep_research/
+│       ├── version.rb
+│       ├── errors.rb                    # ConfigurationError, etc.
+│       ├── configuration.rb
+│       ├── budget.rb
+│       ├── prompts.rb                   # registers lib/deep_research/prompts; memoizes static prompts
+│       ├── pipeline.rb
+│       ├── research_run.rb
+│       ├── report.rb
+│       ├── citation.rb
+│       ├── source.rb
+│       ├── usage.rb
+│       ├── hit.rb
+│       ├── source_registry.rb           # internal state: ids, normalized URLs, snapshots
+│       ├── prompts/
+│       │   ├── shared/
+│       │   │   ├── _grounding_rules.txt.erb
+│       │   │   └── _citation_rules.txt.erb
+│       │   └── stages/
+│       │       ├── scope.txt.erb
+│       │       ├── plan.txt.erb
+│       │       ├── gap_check.txt.erb
+│       │       ├── researcher/
+│       │       │   ├── follow_up.txt.erb
+│       │       │   └── extract.txt.erb
+│       │       ├── write/
+│       │       │   └── section.txt.erb
+│       │       └── verify/
+│       │           └── claim.txt.erb
+│       ├── stages/
+│       │   ├── scope.rb
+│       │   ├── plan.rb
+│       │   ├── researcher.rb
+│       │   ├── gap_check.rb
+│       │   ├── write.rb
+│       │   └── verify.rb
+│       ├── search.rb                    # abstract base: Search
+│       ├── search/
+│       │   └── ruby_llm.rb              # default: Search::RubyLLM < Search
+│       ├── reader.rb                    # abstract base: Reader
+│       ├── reader/
+│       │   └── ruby_llm.rb              # default: Reader::RubyLLM < Reader
+│       └── judges/
+│           ├── scope.rb
+│           ├── relevance.rb             # hits, pages, chunks, subtask overlap, claim dupes
+│           ├── sufficiency.rb
+│           ├── coverage.rb              # outline coverage + contradiction pairs
+│           ├── routing.rb               # claim -> section, uncited paragraph -> source
+│           └── support.rb               # claim <-> snapshot passage
+├── test/                                # mirrors lib/
+├── deep_research.gemspec                # spec.files: lib/**/* already ships prompts
+├── Gemfile
+├── README.md
+├── CHANGELOG.md
+└── LICENSE.txt
 ```
 
-Each file gets exactly one test file under `test/`, with fake search/reader
-subclasses, fake judges, and a fake LLM (no network in the unit test suite).
+Each Ruby file gets exactly one test file under `test/`, with fake
+search/reader subclasses, fake judges, and a fake LLM (no network in the
+unit test suite). Add a prompt smoke test that renders every prompt file
+(catches missing partials and broken ERB).
 
 ---
 
