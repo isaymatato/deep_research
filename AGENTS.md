@@ -58,5 +58,6 @@ If your tool does not load project skills, read
 ## Commits
 
 Follow the `write-commit` skill. Keep one logical change per commit, small
-enough to review in one sitting. Never add co-author trailers. Commit or push
-only when asked; never amend published history.
+enough to review in one sitting. Reserve `Co-Authored-By` for genuine human
+co-authors; never add a coding agent. Commit or push only when asked; never
+amend published history.

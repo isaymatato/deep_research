@@ -17,15 +17,16 @@ explains why it matters and what the code cannot.
 
 ## Body
 
-Leave it out when the subject says enough. Otherwise use short paragraphs
-(one to three sentences each), wrapped near 72 characters, covering:
+Always include a body. Use short paragraphs (one to three sentences each),
+wrapped near 72 characters, recording the thought process at the time:
 
 - The problem or constraint that made the change necessary.
-- Tradeoffs or consequences a reviewer should know.
+- Why this approach, and tradeoffs or consequences a reviewer should know.
 - References not obvious from the code: docs, standards, issues.
 
-Do not retell the diff, list files, or enumerate what changed. If the body
-needs a change list, split the commit. Never add a `Co-Authored-By` trailer.
+Commit bodies are not change lists: do not retell the diff, list files, or
+enumerate what changed. Leave that to the diff. `Co-Authored-By` is for
+genuine human co-authors; never add a coding agent.
 
 ## Example
 
