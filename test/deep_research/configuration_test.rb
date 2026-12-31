@@ -30,15 +30,13 @@ class ConfigurationTest < DeepResearchTestCase
   end
 
   def test_rejects_search_and_reader_outside_their_contracts
-    search_error = assert_raises(DeepResearch::ConfigurationError) do
-      DeepResearch::Configuration.new(search: Object.new)
-    end
-    assert_equal "search must be a DeepResearch::Search, got Object", search_error.message
+    { search: "Search", reader: "Reader" }.each do |attribute, contract|
+      error = assert_raises(DeepResearch::ConfigurationError) do
+        DeepResearch::Configuration.new(attribute => Object.new)
+      end
 
-    reader_error = assert_raises(DeepResearch::ConfigurationError) do
-      DeepResearch::Configuration.new(reader: Object.new)
+      assert_equal "#{attribute} must be a DeepResearch::#{contract}, got Object", error.message
     end
-    assert_equal "reader must be a DeepResearch::Reader, got Object", reader_error.message
   end
 
   def test_accepts_search_and_reader_subclasses

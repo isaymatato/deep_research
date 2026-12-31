@@ -3,28 +3,17 @@
 require "test_helper"
 
 class SourceRegistryTest < DeepResearchTestCase
-  def test_registers_normalized_urls_with_stable_ids
+  def test_normalizes_dedupes_and_assigns_stable_ids
     registry = DeepResearch::SourceRegistry.new
-
     first = registry.register(url: "HTTP://Example.COM:80/a?x=1#frag", title: "Example")
     duplicate = registry.register(url: "http://example.com/a?x=1", title: "Duplicate")
-    second = registry.register(url: "https://example.com/", title: "Other")
+    distinct = ["https://example.com", "https://example.com/a/", "https://example.com/a?x=2"]
+      .map { |url| registry.register(url: url) }
 
-    assert_equal 1, first.id
     assert_equal "http://example.com/a?x=1", first.url
-    assert_equal first.id, duplicate.id
-    assert_equal 2, second.id
-    assert_equal "https://example.com/", second.url
-  end
-
-  def test_distinguishes_query_and_trailing_slash_paths
-    registry = DeepResearch::SourceRegistry.new
-
-    first = registry.register(url: "https://example.com/a?x=1")
-    second = registry.register(url: "https://example.com/a?x=2")
-    third = registry.register(url: "https://example.com/a/")
-
-    assert_equal [1, 2, 3], [first.id, second.id, third.id]
+    assert_equal 1, duplicate.id
+    assert_equal [1, 2, 3, 4], [first, *distinct].map(&:id)
+    assert_equal "https://example.com/", distinct.first.url
   end
 
   def test_rejects_non_http_urls
@@ -37,13 +26,11 @@ class SourceRegistryTest < DeepResearchTestCase
   def test_finds_entries_and_projects_sources
     registry = DeepResearch::SourceRegistry.new
     entry = registry.register(url: "https://example.com", title: "Example")
+    expected = DeepResearch::Source.new(id: 1, url: "https://example.com/", title: "Example", snapshot_text: nil)
 
     assert_equal entry, registry.find(entry.id)
     assert_nil registry.find(999)
-    assert_equal(
-      DeepResearch::Source.new(id: 1, url: "https://example.com/", title: "Example", snapshot_text: nil),
-      registry.source(entry.id)
-    )
+    assert_equal expected, registry.source(entry.id)
     assert_raises(KeyError) { registry.source(999) }
   end
 

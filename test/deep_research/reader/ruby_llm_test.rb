@@ -5,11 +5,7 @@ require "test_helper"
 class ReaderRubyLLMTest < DeepResearchTestCase
   def test_maps_page_title_and_markdown
     page = RubyLLM::WebPage.new(
-      url: "https://example.com",
-      title: "Example",
-      markdown: "# Example\n\nBody",
-      model: "fetch-model",
-      provider: :test
+      url: "https://example.com", title: "Example", markdown: "# Example\n\nBody", model: "fetch-model", provider: :test
     )
 
     stub_ruby_llm(:fetch, page) do |calls|
