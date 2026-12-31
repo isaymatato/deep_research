@@ -82,4 +82,25 @@ class PersistenceMemoryTest < DeepResearchTestCase
     assert_raises(KeyError) { memory.write_snapshot(run.id, 999, "text") }
     assert_nil memory.read_snapshot(run.id, 999)
   end
+
+  def test_writes_findings_once_per_subtask
+    memory = DeepResearch::Persistence::Memory.new
+    run = memory.create_run(question: "Q")
+    memory.save_plan(run.id, outline: [], subtasks: [{ objective: "One" }, { objective: "Two" }])
+    claim = DeepResearch::Persistence::Claim.new(claim: "Ruby 4 released", quote: "Ruby 4.0", source_id: 1)
+    findings = DeepResearch::Persistence::Findings.new(claims: [claim], open_questions: ["What changed?"])
+
+    saved = memory.write_findings(run.id, 1, findings)
+
+    assert_equal findings, saved
+    assert_equal findings, memory.read_findings(run.id, 1)
+    assert_nil memory.read_findings(run.id, 2)
+    assert_equal saved, memory.write_findings(run.id, 1, findings)
+    assert_raises(ArgumentError) do
+      memory.write_findings(run.id, 1, DeepResearch::Persistence::Findings.new)
+    end
+    assert_raises(KeyError) do
+      memory.write_findings(run.id, 99, DeepResearch::Persistence::Findings.new)
+    end
+  end
 end

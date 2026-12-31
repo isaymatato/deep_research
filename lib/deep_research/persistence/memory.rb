@@ -10,6 +10,7 @@ module DeepResearch
         @subtasks = {}
         @sources = Hash.new { |hash, run_id| hash[run_id] = {} }
         @snapshots = {}
+        @findings = {}
         @next_source_ids = Hash.new(0)
       end
 
@@ -103,6 +104,23 @@ module DeepResearch
         @snapshots[[run_id, source_id]]
       end
 
+      def write_findings(run_id, subtask_id, findings)
+        fetch_subtask(run_id, subtask_id)
+        key = [run_id, subtask_id]
+        if @findings.key?(key)
+          existing = @findings.fetch(key)
+          return existing if existing == findings
+
+          raise ArgumentError, "findings already stored for subtask #{subtask_id}"
+        end
+
+        @findings[key] = findings
+      end
+
+      def read_findings(run_id, subtask_id)
+        @findings[[run_id, subtask_id]]
+      end
+
       def update_status(run_id, status)
         update_run(run_id, status: status)
       end
@@ -130,6 +148,13 @@ module DeepResearch
       def fetch_source(run_id, source_id)
         fetch_run(run_id)
         @sources[run_id].fetch(source_id)
+      end
+
+      def fetch_subtask(run_id, subtask_id)
+        found = subtask(run_id, subtask_id)
+        raise KeyError, "subtask #{subtask_id.inspect} not found for run #{run_id.inspect}" unless found
+
+        found
       end
 
       def freeze_value(value)
