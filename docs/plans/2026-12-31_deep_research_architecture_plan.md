@@ -44,13 +44,14 @@ DeepResearch.configure do |config|
   # provider -> ConfigurationError before the run starts.
   config.classifier_model = "..."   # e.g. "typesafe/jev-1.16" | "clef" | "gemini-decision-1"
 
-  # Search and reader default to RubyLLM's provider-agnostic
-  # RubyLLM.search / RubyLLM.fetch (see "Search and reader" below).
-  # Pick the provider in RubyLLM's own config; unset, DeepResearch uses the
-  # first search/fetch-capable provider whose key is configured.
+  # Search and reader default to DeepResearch::Search::RubyLLM and
+  # DeepResearch::Reader::RubyLLM, which wrap RubyLLM.search / RubyLLM.fetch
+  # (see "Search and reader" below). Pick the provider in RubyLLM's own
+  # config; unset, DeepResearch uses the first search/fetch-capable provider
+  # whose key is configured.
   #   RubyLLM.configure { |c| c.default_search_provider = :perplexity }  # or :deepseek, :moonshot, :zai, :ollama_cloud
   #   RubyLLM.configure { |c| c.default_fetch_provider  = :deepseek }    # any search provider except Perplexity
-  # Any object responding to #search / #read overrides the default:
+  # Override with a subclass of DeepResearch::Search / DeepResearch::Reader:
   # config.search = MySearch.new
   # config.reader = MyReader.new
 
@@ -120,17 +121,19 @@ report = DeepResearch.research(
 
 ### Search and reader
 
-Search and reader default to thin adapters over RubyLLM's own provider-
-agnostic primitives — no extra dependency, no separate vendor key, no
-provider-specific code in the gem:
+Search and reader are abstract base classes — `DeepResearch::Search` and
+`DeepResearch::Reader` — with default subclasses that wrap RubyLLM's own
+provider-agnostic primitives. No extra dependency, no separate vendor key,
+no provider-specific code in the gem:
 
-- **Default search** — `DeepResearch::Search::RubyLLM` wraps
-  `RubyLLM.search(query, limit:)`, mapping `RubyLLM::WebSource` → `Hit`
+- **Default search** — `DeepResearch::Search::RubyLLM < DeepResearch::Search`
+  wraps `RubyLLM.search(query, limit:)`, mapping `RubyLLM::WebSource` → `Hit`
   (`title`, `url`, `snippet`, `published_on`). Search providers:
   `:perplexity`, `:deepseek`, `:moonshot`, `:zai`, `:ollama_cloud`.
-- **Default reader** — `DeepResearch::Reader::RubyLLM` wraps
-  `RubyLLM.fetch(url)`, returning `{ title: page.title, text: page.markdown }`.
-  Fetch providers: all search providers except Perplexity.
+- **Default reader** — `DeepResearch::Reader::RubyLLM < DeepResearch::Reader`
+  wraps `RubyLLM.fetch(url)`, returning
+  `{ title: page.title, text: page.markdown }`. Fetch providers: all search
+  providers except Perplexity.
 
 Provider resolution when `config.search` / `config.reader` are unset:
 
@@ -139,7 +142,7 @@ Provider resolution when `config.search` / `config.reader` are unset:
 2. Otherwise pick the first search/fetch-capable provider whose key is
    configured.
 3. Otherwise raise a `DeepResearch::ConfigurationError` naming the supported
-   providers and pointing at the adapter protocol below.
+   providers and pointing at the Search/Reader base classes below.
 
 Notes:
 
@@ -155,21 +158,35 @@ Notes:
 - Per-provider limitations (e.g. `domains:`/`recency:` unsupported on some
   providers; unsupported filters raise `ArgumentError`) stay in RubyLLM's
   layer — DeepResearch passes only `query` and `limit:`.
+- Inside `Search::RubyLLM`, call `::RubyLLM.search` — a bare `RubyLLM` there
+  resolves to the subclass itself.
 
-#### Custom adapters
+#### Custom searches and readers
 
-Search and reader are duck-typed — set anything that responds:
+Subclass the base class and implement its one method. The base class raises
+`NotImplementedError` until you do; `config.search` / `config.reader` reject
+anything that is not a `Search` / `Reader` subclass with
+`ConfigurationError`.
 
 ```ruby
-# Search adapter
-#   #search(query, limit:) -> [Hit(title:, url:, snippet:)]
-# Reader adapter
-#   #read(url) -> { text: "<markdown>", title: "..." }
+class DeepResearch::Search
+  # @return [Array<DeepResearch::Hit>]
+  def search(query, limit:)
+    raise NotImplementedError, "#{self.class} must implement #search(query, limit:)"
+  end
+end
+
+class DeepResearch::Reader
+  # @return [Hash] { text: "<markdown>", title: "..." }
+  def read(url)
+    raise NotImplementedError, "#{self.class} must implement #read(url)"
+  end
+end
 ```
 
 ```ruby
-class MySearch
-  def search(query, limit: 5)
+class MySearch < DeepResearch::Search
+  def search(query, limit:)
     # ... Faraday call ...
     JSON.parse(response.body)["results"].map do |r|
       DeepResearch::Hit.new(title: r["title"], url: r["url"], snippet: r["snippet"])
@@ -180,12 +197,15 @@ end
 DeepResearch.configure { |c| c.search = MySearch.new }
 ```
 
-Vendor adapters (Tavily, Exa, Brave, SearXNG, Jina, Firecrawl, local
-Readability) are documented recipes built on this protocol — not shipped as
-core files, so no vendor is privileged. A recipe can wrap an ecosystem client
-(`exa-ai`, `firecrawl-sdk`, `shared_tools` MCP clients, `nokodown` /
-`fetch_util` for local reading) or be a ~30-line REST wrapper with no gem
-dependency.
+Third-party implementations live in their own namespace
+(`MyApp::Search::Tavily < DeepResearch::Search`), not inside `DeepResearch`.
+
+Vendor implementations (Tavily, Exa, Brave, SearXNG, Jina, Firecrawl, local
+Readability) are documented recipes — subclasses of `DeepResearch::Search` /
+`DeepResearch::Reader` — not shipped as core files, so no vendor is
+privileged. A recipe can wrap an ecosystem client (`exa-ai`,
+`firecrawl-sdk`, `shared_tools` MCP clients, `nokodown` / `fetch_util` for
+local reading) or be a ~30-line REST wrapper with no gem dependency.
 
 ---
 
@@ -206,8 +226,8 @@ DeepResearch
   +-- SourceRegistry (URL normalize, dedupe, stable ids, snapshots)
   +-- Budget guard (rounds, sources, tokens, cost, wall clock)
         |
-        +---> Search adapter   default: RubyLLM.search  | override: any #search
-        +---> Reader adapter   default: RubyLLM.fetch   | override: any #read
+        +---> Search           default: Search::RubyLLM  | override: < DeepResearch::Search
+        +---> Reader           default: Reader::RubyLLM  | override: < DeepResearch::Reader
         +---> RubyLLM          (LLM calls to any configured provider)
 ```
 
@@ -321,11 +341,13 @@ Finding { claims: [{claim, source_ids, quote}], open_questions: [] }
    `with_tools` (RubyLLM wraps it as `RubyLLM::AgentTool`, called by the
    model as e.g. `researcher_agent(task:)`). No provider-specific code in
    the gem.
-3. **Search and fetch through RubyLLM; duck-typed to override.** Default
-   search and reader wrap `RubyLLM.search` / `RubyLLM.fetch`, so they ride the
-   LLM provider config and add no dependency or new vendor. `config.search` /
-   `config.reader` remain duck-typed escape hatches; no vendor is privileged,
-   and vendor adapters are documented recipes, not core files.
+3. **Search and fetch through RubyLLM; subclass to override.** Default
+   search and reader (`Search::RubyLLM`, `Reader::RubyLLM`) subclass the
+   abstract bases `DeepResearch::Search` / `DeepResearch::Reader` and wrap
+   `RubyLLM.search` / `RubyLLM.fetch`, so they ride the LLM provider config
+   and add no dependency or new vendor. `config.search` / `config.reader`
+   accept any subclass; no vendor is privileged, and vendor implementations
+   are documented recipes, not core files.
 4. **Classifier required; LLM only for what generates.** Every closed semantic
    decision goes up a ladder: mechanical rule → classifier (`RubyLLM::Judge`)
    → LLM. Hit triage, page/chunk relevance, coverage, sufficiency, claim
@@ -447,14 +469,14 @@ Gaps confirmed by the docs/source check:
 - Standalone search/fetch coverage is limited to the five providers above
   (Perplexity, DeepSeek, Moonshot, Z.ai, Ollama Cloud) — not OpenAI,
   Anthropic, Gemini, xAI, or Bedrock. A user with only those keys needs one
-  search-capable provider key or a custom adapter (document this in the
-  error message and README). `with_provider_tools(:web_search)` covers
+  search-capable provider key or a custom `Search` subclass (document this
+  in the error message and README). `with_provider_tools(:web_search)` covers
   provider-hosted search inside a chat for the others, but returns
   `response.web_sources`, not page text. `RubyLLM::Tools::Search` is the
   deferred tool-search helper, not web search.
-- No third-party search adapters (Tavily, Exa, Brave, SearXNG) or reader
-  adapters (Jina, Firecrawl) in RubyLLM — those remain optional recipes on
-  our protocol.
+- No third-party search implementations (Tavily, Exa, Brave, SearXNG) or
+  reader implementations (Jina, Firecrawl) in RubyLLM — those remain
+  optional recipes subclassing our base classes.
 - No source registry, URL dedupe/snapshot storage, claim verification, or orchestration DSL.
 - Durable `step` loops expect a persisted RubyLLM chat (Rails persistence); our persistence-agnostic `ResearchRun#step` holds its own serializable state instead.
 
@@ -512,7 +534,7 @@ module DeepResearch
   def self.config                          # current Configuration
   def self.research(question, budget: nil, clarifications: nil)  # -> Report
 
-  class Configuration                      # models, adapters, classifier, thresholds, budget
+  class Configuration                      # models, search/reader, classifier, thresholds, budget
   class Budget                             # caps + remaining?/exhausted?
   class Pipeline                           # orchestrates the stages
   class ResearchRun                        # optional stepwise/checkpointable run
@@ -524,8 +546,12 @@ module DeepResearch
   class Hit                                # title, url, snippet, published_on (optional)
   class SourceRegistry                     # register(hit), fetch(id), snapshot!, find(id)
 
-  module Search;  end                      # RubyLLM (default); custom adapters via duck typing
-  module Reader;  end                      # RubyLLM (default); custom adapters via duck typing
+  class Search                             # abstract base: #search(query, limit:) -> [Hit]
+    class RubyLLM < Search; end            # default: wraps RubyLLM.search
+  end
+  class Reader                             # abstract base: #read(url) -> { text:, title: }
+    class RubyLLM < Reader; end            # default: wraps RubyLLM.fetch
+  end
   module Judges;  end                      # Scope, Relevance, Sufficiency, Coverage, Routing, Support
 end
 ```
@@ -550,8 +576,10 @@ lib/deep_research/stages/researcher.rb
 lib/deep_research/stages/gap_check.rb
 lib/deep_research/stages/write.rb
 lib/deep_research/stages/verify.rb
-lib/deep_research/search/ruby_llm.rb     # default: wraps RubyLLM.search
-lib/deep_research/reader/ruby_llm.rb     # default: wraps RubyLLM.fetch
+lib/deep_research/search.rb              # abstract base: Search
+lib/deep_research/search/ruby_llm.rb     # default: Search::RubyLLM < Search
+lib/deep_research/reader.rb              # abstract base: Reader
+lib/deep_research/reader/ruby_llm.rb     # default: Reader::RubyLLM < Reader
 lib/deep_research/judges/scope.rb
 lib/deep_research/judges/relevance.rb      # hits, pages, chunks, subtask overlap, claim dupes
 lib/deep_research/judges/sufficiency.rb
@@ -561,7 +589,7 @@ lib/deep_research/judges/support.rb        # claim <-> snapshot passage
 ```
 
 Each file gets exactly one test file under `test/`, with fake search/reader
-adapters, fake judges, and a fake LLM (no network in the unit test suite).
+subclasses, fake judges, and a fake LLM (no network in the unit test suite).
 
 ---
 
@@ -634,8 +662,9 @@ reported by RubyLLM.
    verification path)? Start with the error + README note; revisit if demand
    appears.
 5. **Vendor recipes.** Document Tavily/Exa/Brave/SearXNG (search) and
-   Jina/Firecrawl/nokodown (reader) as adapter recipes on the protocol — not
-   core files. Promote to optional classes only if a recipe is reused a lot.
+   Jina/Firecrawl/nokodown (reader) as subclasses of `DeepResearch::Search` /
+   `DeepResearch::Reader` — not core files. Promote to optional classes only
+   if a recipe is reused a lot.
 6. **Classifier thresholds.** Ship conservative defaults (auto-decide only in
    the confident tail; the band goes to the LLM) and measure per-checkpoint
    thresholds on a pre-registered eval set, Kindra-trial style — labels
@@ -651,13 +680,14 @@ reported by RubyLLM.
 ## Build order
 
 1. **0.1.0** — Configuration, Budget, Hit/Source/Citation/Usage/Report,
-   SourceRegistry, default RubyLLM search/fetch adapters + custom adapter
-   protocol, required classifier (`DeepResearch::Judges`: Scope, Relevance,
-   Sufficiency, Coverage, Routing, Support — `RubyLLM::Judge` subclasses with
-   LLM escalation for the mid-band/errors), Researcher/Scope/Plan/GapCheck/
-   Write/Verify stages, sync `DeepResearch.research`, tests with fake
-   adapters and fake judges.
-2. **0.2.0** — `ResearchRun#step` (checkpointable), vendor adapter recipes
+   SourceRegistry, abstract `Search`/`Reader` base classes with default
+   `Search::RubyLLM`/`Reader::RubyLLM` subclasses, required classifier
+   (`DeepResearch::Judges`: Scope, Relevance, Sufficiency, Coverage, Routing,
+   Support — `RubyLLM::Judge` subclasses with LLM escalation for the
+   mid-band/errors), Researcher/Scope/Plan/GapCheck/Write/Verify stages, sync
+   `DeepResearch.research`, tests with fake search/reader subclasses and fake
+   judges.
+2. **0.2.0** — `ResearchRun#step` (checkpointable), vendor subclass recipes
    (Tavily/Exa/SearXNG search, Jina/Firecrawl reader), progress callbacks,
    claim-routing/dedupe refinements.
 3. **0.3.0** — `RubyLLM::Evaluation` eval harness + pre-registered threshold
