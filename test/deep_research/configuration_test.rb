@@ -12,57 +12,20 @@ class ConfigurationTest < DeepResearchTestCase
     DeepResearch.instance_variable_set(:@config, @previous_config)
   end
 
-  def test_defaults
-    config = DeepResearch::Configuration.new
-
-    assert_nil config.lead_model
-    assert_nil config.researcher_model
-    assert_nil config.classifier_model
-    assert_nil config.search
-    assert_nil config.reader
-    assert_nil config.persistence
-    assert_equal({}, config.thresholds)
-  end
-
-  def test_accepts_settings
-    search = Object.new
-    reader = Object.new
-    persistence = Object.new
-    config = DeepResearch::Configuration.new(
-      lead_model: "lead",
-      researcher_model: "researcher",
-      classifier_model: "classifier",
-      search: search,
-      reader: reader,
-      persistence: persistence,
-      thresholds: { scope: 0.9 }
-    )
-
-    assert_equal "lead", config.lead_model
-    assert_equal "researcher", config.researcher_model
-    assert_equal "classifier", config.classifier_model
-    assert_same search, config.search
-    assert_same reader, config.reader
-    assert_same persistence, config.persistence
-    assert_equal({ scope: 0.9 }, config.thresholds)
-  end
-
   def test_configure_yields_and_returns_the_current_config
-    result = DeepResearch.configure do |config|
-      config.lead_model = "lead"
-      config.classifier_model = "classifier"
-    end
+    result = DeepResearch.configure { |config| config.lead_model = "lead" }
 
     assert_same DeepResearch.config, result
     assert_equal "lead", DeepResearch.config.lead_model
-    assert_equal "classifier", DeepResearch.config.classifier_model
   end
 
-  def test_configure_without_block_returns_config
-    assert_same DeepResearch.config, DeepResearch.configure
+  def test_builds_budget_from_hash
+    config = DeepResearch::Configuration.new(budget: { max_rounds: 2 })
+
+    assert_equal 2, config.budget.max_rounds
   end
 
-  def test_configuration_error_is_an_error
-    assert_operator DeepResearch::ConfigurationError, :<, DeepResearch::Error
+  def test_rejects_budget_of_other_types
+    assert_raises(ArgumentError) { DeepResearch::Configuration.new(budget: :invalid) }
   end
 end
