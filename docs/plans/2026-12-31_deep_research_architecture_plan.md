@@ -933,9 +933,9 @@ short commit SHA in the Commit column.
 | 2 | `feat: configuration and errors` — shipped (`124a84d`) | Configuration settings, ConfigurationError, tests |
 | 3 | `feat: budget caps and guard` — shipped (`7fcea23`) | Budget (rounds, researchers, calls, sources, tokens, cost, seconds; remaining?/exhausted?), tests |
 | 4 | `feat: report value objects` — shipped (`49bb483`) | Report, Citation, Source, Usage Data objects; lean to_h, include_snapshots, from_h; tests |
-| 5 | `feat: Search and Reader contracts` | abstract Search/Reader bases, Search::Result, subclass validation, tests |
-| 6 | `feat: default RubyLLM search and reader adapters` | Search::RubyLLM, Reader::RubyLLM delegating provider selection to RubyLLM, tests with stubbed RubyLLM |
-| 7 | `feat: source registry` | URL normalization, dedupe, stable ids, register/find, snapshot hooks, tests |
+| 5 | `feat: Search and Reader contracts` — shipped (`08515ec`) | abstract Search/Reader bases, Search::Result, subclass validation, tests |
+| 6 | `feat: default RubyLLM search and reader adapters` — shipped (`ba85b4d`) | Search::RubyLLM, Reader::RubyLLM delegating provider selection to RubyLLM, tests with stubbed RubyLLM |
+| 7 | `feat: source registry` — shipped (`0c956be`) | URL normalization, dedupe, stable ids, register/find, snapshot hooks, tests |
 | 8 | `feat: persistence contract with memory store` | Persistence::Memory control-state + write-once artifacts + claims, tests |
 | 9 | `feat: prompt renderer helper` | Prompts registers app root, memoizes static prompts; shared partials + first prompt; smoke test |
 | 10 | `feat: scope stage gated by Scope classifier` | Judges::Scope, Stages::Scope, prompt, skip-LLM and rewrite paths, tests |
