@@ -48,8 +48,6 @@ If your tool does not load project skills, read
 
 ## Commits
 
-- Conventional Commit subject, imperative and specific.
-- Body: what changed, why, and tradeoffs; add references when useful.
-- No co-author trailers.
-- One logical change per commit, small enough to review in one sitting.
-- Commit or push only when asked. Never amend published history; add a commit.
+Follow the `write-commit` skill. Keep one logical change per commit, small
+enough to review in one sitting. Never add co-author trailers. Commit or push
+only when asked; never amend published history.
