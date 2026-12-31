@@ -6,6 +6,10 @@ require_relative "deep_research/version"
 require_relative "deep_research/errors"
 require_relative "deep_research/budget"
 require_relative "deep_research/configuration"
+require_relative "deep_research/citation"
+require_relative "deep_research/source"
+require_relative "deep_research/usage"
+require_relative "deep_research/report"
 
 module DeepResearch
   def self.config
