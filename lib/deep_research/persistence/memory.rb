@@ -11,7 +11,9 @@ module DeepResearch
         @sources = Hash.new { |hash, run_id| hash[run_id] = {} }
         @snapshots = {}
         @findings = {}
+        @claims = {}
         @next_source_ids = Hash.new(0)
+        @mutex = Mutex.new
       end
 
       def create_run(question:, clarifications: {})
@@ -131,6 +133,34 @@ module DeepResearch
 
       def save_usage(run_id, usage)
         update_run(run_id, usage: usage)
+      end
+
+      def claim_run(run_id, token:, ttl:, now: Time.now.utc)
+        @mutex.synchronize do
+          fetch_run(run_id)
+          claim = @claims[run_id]
+          return false if claim && claim[:token] != token && claim[:expires_at] > now
+
+          @claims[run_id] = { token: token, expires_at: now + ttl }
+          true
+        end
+      end
+
+      def release_claim(run_id, token:)
+        @mutex.synchronize do
+          fetch_run(run_id)
+          claim = @claims[run_id]
+          return false unless claim && claim[:token] == token
+
+          @claims.delete(run_id)
+          true
+        end
+      end
+
+      def expired_claims(now: Time.now.utc)
+        @mutex.synchronize do
+          @claims.select { |_run_id, claim| claim[:expires_at] <= now }.keys
+        end
       end
 
       private

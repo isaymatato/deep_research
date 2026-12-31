@@ -103,4 +103,31 @@ class PersistenceMemoryTest < DeepResearchTestCase
       memory.write_findings(run.id, 99, DeepResearch::Persistence::Findings.new)
     end
   end
+
+  def test_claims_are_exclusive_renewable_and_releasable
+    memory = DeepResearch::Persistence::Memory.new
+    run = memory.create_run(question: "Q")
+    now = Time.utc(2026, 1, 2)
+
+    assert memory.claim_run(run.id, token: "a", ttl: 10, now: now)
+    refute memory.claim_run(run.id, token: "b", ttl: 10, now: now + 5)
+    refute memory.release_claim(run.id, token: "b")
+    assert memory.claim_run(run.id, token: "a", ttl: 10, now: now + 8)
+    refute memory.claim_run(run.id, token: "b", ttl: 10, now: now + 17)
+    assert memory.release_claim(run.id, token: "a")
+    assert memory.claim_run(run.id, token: "b", ttl: 10, now: now + 17)
+  end
+
+  def test_expired_claims_can_be_reclaimed
+    memory = DeepResearch::Persistence::Memory.new
+    run = memory.create_run(question: "Q")
+    now = Time.utc(2026, 1, 2)
+    memory.claim_run(run.id, token: "a", ttl: 10, now: now)
+
+    assert_empty memory.expired_claims(now: now + 9)
+    assert_equal [run.id], memory.expired_claims(now: now + 10)
+    assert memory.claim_run(run.id, token: "b", ttl: 10, now: now + 10)
+    assert_empty memory.expired_claims(now: now + 10)
+    assert_raises(KeyError) { memory.claim_run("missing", token: "a", ttl: 10, now: now) }
+  end
 end
