@@ -1,0 +1,11 @@
+#!/usr/bin/env sh
+# Local checks, modeled on Rails 8.1's bin/ci without adding a dependency.
+set -eu
+
+cd "$(dirname "$0")/.."
+
+echo "==> Tests"
+bundle exec rake test
+
+echo "==> Build"
+bundle exec rake build
