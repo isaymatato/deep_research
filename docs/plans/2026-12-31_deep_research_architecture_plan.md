@@ -8,7 +8,7 @@ Ruby target: >= 3.2 (`Data.define`; bump the gemspec when implementing)
 Deep research reports for RubyLLM. Hand it a question, get back a `Report`
 value object: markdown, verified citations, sources, usage. The gem has no
 database, no jobs, no Rails dependency — you decide what happens to the
-report.
+report and where run state lives.
 
 ---
 
@@ -57,6 +57,13 @@ DeepResearch.configure do |config|
   # config.search = MySearch.new
   # config.reader = MyReader.new
 
+  # Persistence is optional; synchronous research uses an in-memory store.
+  # For stepwise job runs, pass your own models implementing the contract:
+  # config.persistence = DeepResearch::Persistence::Models.new(
+  #   runs: ResearchRunRecord,        # includes DeepResearch::RunRecord
+  #   artifacts: ResearchArtifact     # includes DeepResearch::ArtifactRecord
+  # )
+
   config.budget.max_rounds = 3
   config.budget.max_sources = 30
   config.budget.max_cost = 2.00        # USD
@@ -79,6 +86,10 @@ report.usage      # Usage(tokens_in:, tokens_out:, search_units:, cost:, seconds
 report.to_h       # lean, JSON-ready; to_h(include_snapshots: true) for audit
 ```
 
+`DeepResearch.research` is the synchronous convenience. For long runs, drive
+`DeepResearch::ResearchRun` one `step` at a time from jobs — see 5 below and
+"Background execution".
+
 ### 4. Do whatever you want with it
 
 ```ruby
@@ -96,21 +107,26 @@ File.write("report.md", report.markdown)
 render json: report.to_h
 ```
 
-### 5. In a background job (optional, your choice of queue)
+### 5. In a background job (one bounded step per job)
+
+Create a run, then run one `step` per job execution through the configured
+persistence; see "Background execution" below.
 
 ```ruby
-class ResearchJob < ApplicationJob
-  def perform(research_request_id)
-    request = ResearchRequest.find(research_request_id)
-    report  = DeepResearch.research(request.question)
-    request.update!(
-      status:   report.status.to_s,
-      markdown: report.markdown,
-      result:   report.to_h
-    )
+run = DeepResearch::ResearchRun.start(question)
+ResearchStepJob.perform_later(run.id)
+
+class ResearchStepJob < ApplicationJob
+  def perform(run_id)
+    run = DeepResearch::ResearchRun.find(run_id)
+    run.step
+    ResearchStepJob.perform_later(run.id) unless run.finished?
   end
 end
 ```
+
+`ResearchRun` saves control state and artifacts through your configured
+persistence adapter; the gem ships no tables, migrations, or jobs.
 
 ### 6. Override the budget per call (optional)
 
@@ -240,12 +256,15 @@ local reading) or be a ~30-line REST wrapper with no gem dependency.
 
 ```
 Consumer (app / job / CLI)
-  report = DeepResearch.research(question)
-  report.markdown, report.citations, report.sources, report.usage, report.status
+  report = DeepResearch.research(question)        # synchronous convenience
+  run = DeepResearch::ResearchRun.start(question) # stepwise: run.step via persistence
+  run = DeepResearch::ResearchRun.find(run_id)    # in another job
         |
-        |  plain Ruby call — no database, no job queue required
+        |  plain Ruby — no database, no job queue required by the gem
         v
 DeepResearch
+  +-- ResearchRun: stepwise state machine; one bounded step per call
+  +-- Persistence: Memory default | Models adapter over app models
   +-- Pipeline: Scope -> Plan -> Researchers (xN, parallel) -> Gap check
   |              -> Write -> Verify -> Report
   +-- SourceRegistry (URL normalize, dedupe, stable ids, snapshots)
@@ -337,11 +356,14 @@ Finding { claims: [{claim, source_id, quote}], open_questions: [] }
   fetched text snapshot. Findings and reports may only reference ids that
   exist in the registry; a post-processor rejects unknown ids.
   `Report#sources` projects only the cited sources (`id`, `url`, `title`,
-  `snapshot_text`).
+  `snapshot_text`). In persisted runs, source metadata lives in control
+  state and snapshot text is a write-once artifact (`sources/<id>`).
 - **Budget guard** — checked between stages and inside tool loops. When a cap
   is hit, research stops and the run enters a forced "write with what you
   have" path (the final slice of the budget is reserved for Write + Verify).
-  `report.status` is `:budget_exhausted`, never an exception.
+  `report.status` is `:budget_exhausted`, never an exception. Elapsed time
+  and cost live in `ResearchRun` state, so `max_seconds` and `max_cost` span
+  every step of a job-driven run.
 - **Usage tracking** — every LLM call's tokens and cost roll up into
   `Report#usage`. RubyLLM exposes `response.tokens` (input, output,
   cache_read, cache_write, thinking), `response.cost.total`,
@@ -354,6 +376,56 @@ Finding { claims: [{claim, source_id, quote}], open_questions: [] }
   threshold config lives beside budgets.
 - **Tracing (optional)** — wrap the pipeline in
   `RubyLLM.workflow("DeepResearch", id: run.id) { |wf| wf.step("Scope") { ... } }`.
+
+### Background execution
+
+`ResearchRun` is the production interface for long runs: a stepwise state
+machine. `DeepResearch.research` is the synchronous convenience that steps
+it to completion in-process.
+
+- `ResearchRun.start(question, budget: ..., clarifications: ...)` creates a
+  run; `ResearchRun.find(id)` loads it in another process.
+- `run.step` performs one bounded unit — a stage, a researcher subtask, a
+  write section, a verify batch. `run.finished?`, `run.status`, `run.report`
+  expose progress and result.
+- Split persistence into **small control state** and **write-once
+  artifacts**. Control state (question, brief, outline, subtasks, source
+  metadata, budget spent, cursor, status) is a small versioned hash saved
+  after every step. Large data — snapshots (`sources/<id>`) and findings
+  per subtask (`findings/<id>`) — is written once and loaded only by the
+  step that needs it. Never round-trip the whole research corpus per step.
+- Persistence is an adapter, like `Search`/`Reader`. With
+  `config.persistence` unset, `Persistence::Memory` serves synchronous runs
+  and tests. For jobs, pass `Persistence::Models.new(runs:, artifacts:)`
+  over two duck-typed model classes; optional `DeepResearch::RunRecord` /
+  `DeepResearch::ArtifactRecord` mixins provide the ActiveRecord
+  implementation. The gem owns no tables, migrations, models, or jobs, and
+  does not require ActiveRecord.
+- Validate injected models at configure time (boot in Rails): required
+  methods must respond; ActiveRecord mixins also check required columns.
+  Fail with `ConfigurationError` naming what is missing.
+- The gem has no ActiveJob or Rails dependency. The job examples in this
+  plan and the optional generator are app-side recipes; `ResearchRun#step`
+  can be driven by any scheduler or worker.
+- One bounded step per job execution: `ResearchRun.find(id)`, `run.step`,
+  enqueue the next job unless `run.finished?`. Model, classifier, search,
+  and reader calls are stateless inside the step; only control state and
+  new artifacts cross the job boundary.
+- Rails 8.1+ alternative: include `ActiveJob::Continuable`, loop
+  `run.step`, and `job_step.checkpoint!` after each step. Use
+  `isolated: true` for one execution per step; the plain step job above
+  works with any queue and releases the worker between steps.
+- Parallel researchers can fan out one step job per subtask and fan in to
+  Gap check with Solid Queue 1.7 or GoodJob batches.
+- Crash safety: a retried step may repeat model/search calls; completed
+  steps never re-run because control state is saved after each. Dedupe by
+  URL and claim. Budget usage lives in control state so `max_seconds` and
+  `max_cost` span the run. Claim the run row (token + lease, one job per
+  run/step) so two workers cannot advance it; a recurring reconciler
+  enqueues runs with expired claims or stale state, since job backends do
+  not resume jobs from dead workers by themselves.
+- Apps needing queryable step history, timers, durable waits, or human
+  approvals can drive the same `run.step` from a durable orchestrator.
 
 ### Prompts
 
@@ -412,6 +484,10 @@ creating the same relative path there.
    found, what couldn't be verified, and finishes with a usable status.
 7. **Plain Ruby orchestration.** No graph DSL. The pipeline reads top to
    bottom in one file.
+8. **Stepwise and persistence-agnostic.** `ResearchRun` is a stepwise state
+   machine with small control state and write-once artifacts behind a
+   configured persistence adapter. One `step` is one bounded unit. The gem
+   owns no tables, migrations, or jobs, and does not require ActiveRecord.
 
 ---
 
@@ -529,7 +605,11 @@ Gaps confirmed by the docs/source check:
   reader implementations (Jina, Firecrawl) in RubyLLM — those remain
   optional recipes subclassing our base classes.
 - No source registry, URL dedupe/snapshot storage, claim verification, or orchestration DSL.
-- Durable `step` loops expect a persisted RubyLLM chat (Rails persistence); our persistence-agnostic `ResearchRun#step` holds its own serializable state instead.
+- Durable `step` loops expect a persisted RubyLLM chat (Rails persistence);
+  our persistence-agnostic `ResearchRun#step` keeps small control state and
+  write-once artifacts behind a persistence adapter instead — app-owned
+  models via `Persistence::Models` plus mixins, or a custom duck-typed
+  adapter.
 
 ---
 
@@ -585,7 +665,19 @@ module DeepResearch
   def self.config                          # current Configuration
   def self.research(question, budget: nil, clarifications: nil)  # -> Report
 
-  class Configuration                      # models, search/reader, classifier, thresholds, budget
+  class ResearchRun                        # stepwise state machine
+    # .start(question, budget:, clarifications:), .find(id),
+    # step, finished?, status, report, id
+  end
+
+  module Persistence
+    class Memory                           # default when persistence unset
+    class Models                           # runs:, artifacts: duck-typed model classes
+  end
+  module RunRecord; end                    # mixin for app run models
+  module ArtifactRecord; end               # mixin for app artifact models
+
+  class Configuration                      # models, search/reader, classifier, thresholds, budget, persistence
   class ConfigurationError
 
   class Report                             # markdown, citations, sources, usage, status
@@ -617,7 +709,12 @@ deep_research/
 │       ├── budget.rb
 │       ├── prompts.rb                   # registers lib/deep_research/prompts; memoizes static prompts
 │       ├── pipeline.rb
-│       ├── research_run.rb
+│       ├── research_run.rb              # stepwise state machine: start/find/step/report
+│       ├── persistence/
+│       │   ├── memory.rb                # default store for sync runs and tests
+│       │   ├── models.rb                # duck-typed adapter over runs:/artifacts: models
+│       │   ├── run_record.rb            # DeepResearch::RunRecord mixin
+│       │   └── artifact_record.rb       # DeepResearch::ArtifactRecord mixin
 │       ├── report.rb
 │       ├── citation.rb
 │       ├── source.rb
@@ -716,7 +813,9 @@ Verification is classifier-first; the lead model is only the fallback.
 
 ## Non-goals (v0.x)
 
-- No database, no migrations, no ActiveRecord models, no job classes.
+- No gem-owned database tables, migrations, ActiveRecord models, or job
+  classes. Persistence is a configured adapter over app-owned models; the
+  in-memory store covers synchronous use.
 - No web UI, no chat interface, no CLI (a thin `bin/research` example may come
   later).
 - No provider-hosted deep research passthrough (`RubyLLM.research` /
@@ -730,10 +829,12 @@ Verification is classifier-first; the lead model is only the fallback.
 
 1. **Clarification flow.** One-shot `research` with `clarifications:` vs a
    separate `DeepResearch.scope(question)` call. Start with one-shot.
-2. **Researcher concurrency.** In-process threads/fibers within one
-   `research` call vs caller-driven fan-out. RubyLLM's `concurrency: :fibers`
-   tool mode needs the optional `async` gem; `concurrency: :threads` (or
-   `true`) has no extra dependency and is the safer default.
+2. **Researcher concurrency.** Within a step, run researchers in-process
+   (threads/fibers) or fan out one step job per researcher subtask and fan
+   in with a queue batch. RubyLLM's `concurrency: :fibers` tool mode needs
+   the optional `async` gem; `concurrency: :threads` (or `true`) has no
+   extra dependency. Start with one researcher subtask per step; revisit
+   fan-out via Solid Queue/GoodJob batches if step time matters.
 3. **Citation rendering.** Inline `[id]` footnotes (matching registry ids) vs
    markdown links at the end. Start with `[id]` + a Sources section.
 4. **Provider resolution fallback.** When no search/fetch-capable provider key
@@ -753,7 +854,18 @@ Verification is classifier-first; the lead model is only the fallback.
    frozen before calls, held-out run, repeat-call spread recorded. Publish
    measured values with the classifier model version they were calibrated on;
    re-measure on any model bump.
-7. **Eval.** Small eval set of real questions graded with `RubyLLM::Evaluation`
+7. **Persistence scaffolding.** Keep the gem free of tables and jobs, and
+   ship an optional Rails generator that scaffolds app-owned migrations and
+   models (`RunRecord`/`ArtifactRecord`), a step job, and a stale-run
+   reconciler. Decide default table/model names and whether the template
+   wraps `ResearchRun#step` in `ActiveJob::Continuable`, self-enqueues
+   job-per-step, or both.
+8. **State and artifact contracts.** Version control-state shape
+   (`state_version`) and artifact key scheme (`sources/<id>`,
+   `findings/<id>`). Decide snapshot storage (artifact table text vs
+   ActiveStorage/S3), retention/cleanup, and size guidance for custom
+   stores. Validate injected models at boot for required methods/columns.
+9. **Eval.** Small eval set of real questions graded with `RubyLLM::Evaluation`
    (YAML dataset + Minitest integration) plus the programmatic citation
    checks, kept in `eval/`.
 
@@ -766,11 +878,15 @@ Verification is classifier-first; the lead model is only the fallback.
    `Search::RubyLLM`/`Reader::RubyLLM` subclasses, required classifier
    (`DeepResearch::Judges`: Scope, Relevance, Sufficiency, Coverage, Routing,
    Support — `RubyLLM::Judge` subclasses with LLM escalation for the
-   mid-band/errors), Researcher/Scope/Plan/GapCheck/Write/Verify stages, sync
-   `DeepResearch.research`, tests with fake search/reader subclasses and fake
-   judges.
-2. **0.2.0** — `ResearchRun#step` (checkpointable), vendor subclass recipes
-   (Tavily/Exa/SearXNG search, Jina/Firecrawl reader), progress callbacks,
-   claim-routing/dedupe refinements.
+   mid-band/errors), Researcher/Scope/Plan/GapCheck/Write/Verify stages,
+   stepwise `ResearchRun` (`start`, `find`, `step`, `report`) with
+   `Persistence::Memory` and the persistence adapter contract, sync
+   `DeepResearch.research` built on it, tests with fake search/reader
+   subclasses and fake judges.
+2. **0.2.0** — `Persistence::Models`, `RunRecord`/`ArtifactRecord` mixins,
+   optional Rails generator scaffolding app-owned migrations/models + step
+   job + stale-run reconciler (job-per-step and/or `ActiveJob::Continuable`),
+   vendor subclass recipes (Tavily/Exa/SearXNG search, Jina/Firecrawl
+   reader), progress callbacks, claim-routing/dedupe refinements.
 3. **0.3.0** — `RubyLLM::Evaluation` eval harness + pre-registered threshold
    calibration, budget presets, dynamic outline update as evidence arrives.
