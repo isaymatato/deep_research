@@ -28,4 +28,22 @@ class ConfigurationTest < DeepResearchTestCase
   def test_rejects_budget_of_other_types
     assert_raises(ArgumentError) { DeepResearch::Configuration.new(budget: :invalid) }
   end
+
+  def test_rejects_search_and_reader_outside_their_contracts
+    assert_raises(DeepResearch::ConfigurationError) do
+      DeepResearch::Configuration.new(search: Object.new)
+    end
+    assert_raises(DeepResearch::ConfigurationError) do
+      DeepResearch::Configuration.new(reader: Object.new)
+    end
+  end
+
+  def test_accepts_search_and_reader_subclasses
+    search_class = Class.new(DeepResearch::Search)
+    reader_class = Class.new(DeepResearch::Reader)
+    config = DeepResearch::Configuration.new(search: search_class.new, reader: reader_class.new)
+
+    assert_instance_of search_class, config.search
+    assert_instance_of reader_class, config.reader
+  end
 end
