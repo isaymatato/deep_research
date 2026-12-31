@@ -12,6 +12,7 @@ require_relative "deep_research/reader/ruby_llm"
 require_relative "deep_research/configuration"
 require_relative "deep_research/citation"
 require_relative "deep_research/source"
+require_relative "deep_research/source_registry"
 require_relative "deep_research/usage"
 require_relative "deep_research/report"
 
