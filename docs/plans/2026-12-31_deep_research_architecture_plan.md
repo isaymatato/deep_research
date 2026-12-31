@@ -151,8 +151,9 @@ provider-agnostic primitives. No extra dependency, no separate vendor key,
 no provider-specific code in the gem:
 
 - **Default search** — `DeepResearch::Search::RubyLLM < DeepResearch::Search`
-  wraps `RubyLLM.search(query, limit:)`, mapping `RubyLLM::WebSource` → `Hit`
-  (`title`, `url`, `snippet`, `published_on`). Search providers:
+  wraps `RubyLLM.search(query, limit:)`, mapping `RubyLLM::WebSource` →
+  `Search::Result` (`title`, `url`, `snippet`, `published_on`). Search
+  providers:
   `:perplexity`, `:deepseek`, `:moonshot`, `:zai`, `:ollama_cloud`.
 - **Default reader** — `DeepResearch::Reader::RubyLLM < DeepResearch::Reader`
   wraps `RubyLLM.fetch(url)`, returning
@@ -174,7 +175,7 @@ Notes:
   model-chosen URL (no SSRF surface). Only public pages; returned markdown is
   not guaranteed complete or untruncated — verification treats "not found"
   as unverified, not false.
-- Search hits carry snippets, not page text — the registry still calls the
+- Search results carry snippets, not page text — the registry still calls the
   reader to snapshot pages before verification.
 - Search/fetch usage emits RubyLLM usage events (`tokens.search_units`);
   `cost.total` is `nil` unless `config.price` is set for the `"web"` resource.
@@ -194,7 +195,7 @@ anything that is not a `Search` / `Reader` subclass with
 
 ```ruby
 class DeepResearch::Search
-  # @return [Array<DeepResearch::Hit>]
+  # @return [Array<DeepResearch::Search::Result>]
   def search(query, limit:)
     raise NotImplementedError, "#{self.class} must implement #search(query, limit:)"
   end
@@ -213,7 +214,7 @@ class MySearch < DeepResearch::Search
   def search(query, limit:)
     # ... Faraday call ...
     JSON.parse(response.body)["results"].map do |r|
-      DeepResearch::Hit.new(title: r["title"], url: r["url"], snippet: r["snippet"])
+      DeepResearch::Search::Result.new(title: r["title"], url: r["url"], snippet: r["snippet"])
     end
   end
 end
@@ -312,8 +313,8 @@ Researcher receives: { objective, boundaries, expected_output, initial_queries }
 |            when a classifier gate below says evidence is insufficient   |
 |    |                                                                     |
 |    v                                                                     |
-|  SEARCH(query) --> hits --> classifier: hit relevance                  |
-|    |                         --> SourceRegistry.register (top hits)     |
+|  SEARCH(query) --> results --> classifier: result relevance           |
+|    |                         --> SourceRegistry.register (top results)  |
 |    v                                                                     |
 |  READ(source_id) --> snapshot saved                                     |
 |    |                 classifier: usable page? / relevant chunks?        |
@@ -331,7 +332,7 @@ Finding { claims: [{claim, source_id, quote}], open_questions: [] }
 
 ### Cross-cutting
 
-- **SourceRegistry** — internal state every search hit and fetched page goes
+- **SourceRegistry** — internal state every search result and fetched page goes
   through: normalized URL, dedupe, stable integer id, fetched_at, and the
   fetched text snapshot. Findings and reports may only reference ids that
   exist in the registry; a post-processor rejects unknown ids.
@@ -382,7 +383,7 @@ creating the same relative path there.
 ## Design rules
 
 1. **Value objects in, value objects out.** `Report`, `Source`, `Citation`,
-   `Usage`, `Hit` are `Data.define` value objects with `to_h` (and `from_h`
+   `Usage`, `Search::Result` are `Data.define` value objects with `to_h` (and `from_h`
    where needed).
    No ActiveRecord, no ActiveJob, no persistence opinions.
 2. **All LLM calls through RubyLLM.** Structured output via `with_schema`
@@ -400,7 +401,7 @@ creating the same relative path there.
    are documented recipes, not core files.
 4. **Classifier required; LLM only for what generates.** Every closed semantic
    decision goes up a ladder: mechanical rule → classifier (`RubyLLM::Judge`)
-   → LLM. Hit triage, page/chunk relevance, coverage, sufficiency, claim
+   → LLM. Result triage, page/chunk relevance, coverage, sufficiency, claim
    support, routing — all classifier. Only writing (queries, plans, claims,
    prose, rewrites) calls a chat model. A classifier is required at setup;
    refusals, errors, and mid-band probabilities escalate to the LLM.
@@ -440,7 +441,7 @@ skipped — it never fails open into a pass or a drop.
 |---|---|---|---|
 | **Scope** | question → brief + assumptions + clarifying questions | `Scope`: is the question self-contained? If yes, skip the LLM — brief = question. | rewrite and clarifying text only when not self-contained |
 | **Plan** | brief → outline + subtasks | `Relevance`: pairwise subtask overlap → drop/merge duplicates before researchers spawn | outline, subtasks, and each subtask's `initial_queries` |
-| **Researcher: hit triage** | decide what to read from hits | `Relevance`: probability per hit that it helps the objective; read top hits above threshold | — |
+| **Researcher: result triage** | decide what to read from results | `Relevance`: probability per result that it helps the objective; read top results above threshold | — |
 | **Researcher: page quality** | (LLM would read garbage) | `Relevance`: choice `usable` / `paywall` / `error` / `empty` | — |
 | **Researcher: chunk filter** | LLM reads the whole page | `Relevance`: probability/score per chunk against objective + expected_output; only relevant chunks are extracted | — |
 | **Researcher: extraction** | claims + quotes from page text | — | claims + quotes from the filtered chunks only |
@@ -585,26 +586,23 @@ module DeepResearch
   def self.research(question, budget: nil, clarifications: nil)  # -> Report
 
   class Configuration                      # models, search/reader, classifier, thresholds, budget
-  class Budget                             # caps + remaining?/exhausted?
-  class Pipeline                           # orchestrates the stages
-  class ResearchRun                        # optional stepwise/checkpointable run
+  class ConfigurationError
 
   class Report                             # markdown, citations, sources, usage, status
   class Source                             # id, url, title, snapshot_text (cited only)
   class Citation                           # claim, quote, source_id, verified
   class Usage                              # tokens_in, tokens_out, search_units, cost, seconds
-  class Hit                                # title, url, snippet, published_on (optional)
-  class SourceRegistry                     # internal: normalize, dedupe, fetched_at
 
-  class Search                             # abstract base: #search(query, limit:) -> [Hit]
-    class RubyLLM < Search; end            # default: wraps RubyLLM.search
+  class Search                             # abstract: #search(query, limit:) -> [Search::Result]
+    class Result                           # title, url, snippet, published_on
   end
-  class Reader                             # abstract base: #read(url) -> { text:, title: }
-    class RubyLLM < Reader; end            # default: wraps RubyLLM.fetch
-  end
-  module Judges;  end                      # Scope, Relevance, Sufficiency, Coverage, Routing, Support
+  class Reader                             # abstract: #read(url) -> { text:, title: }
 end
 ```
+
+Everything else — budget guard, pipeline, stages, registry, judges, prompts,
+and the default adapters — is implementation, marked `# :nodoc:` and left out
+of the public API.
 
 ### Planned file layout
 
@@ -624,7 +622,6 @@ deep_research/
 │       ├── citation.rb
 │       ├── source.rb
 │       ├── usage.rb
-│       ├── hit.rb
 │       ├── source_registry.rb           # internal state: ids, normalized URLs, snapshots
 │       ├── prompts/
 │       │   ├── shared/
@@ -650,6 +647,7 @@ deep_research/
 │       │   └── verify.rb
 │       ├── search.rb                    # abstract base: Search
 │       ├── search/
+│       │   ├── result.rb                # Search::Result: title, url, snippet, published_on
 │       │   └── ruby_llm.rb              # default: Search::RubyLLM < Search
 │       ├── reader.rb                    # abstract base: Reader
 │       ├── reader/
@@ -763,7 +761,7 @@ Verification is classifier-first; the lead model is only the fallback.
 
 ## Build order
 
-1. **0.1.0** — Configuration, Budget, Hit/Source/Citation/Usage/Report,
+1. **0.1.0** — Configuration, Budget, Search::Result/Source/Citation/Usage/Report,
    SourceRegistry, abstract `Search`/`Reader` base classes with default
    `Search::RubyLLM`/`Reader::RubyLLM` subclasses, required classifier
    (`DeepResearch::Judges`: Scope, Relevance, Sufficiency, Coverage, Routing,
