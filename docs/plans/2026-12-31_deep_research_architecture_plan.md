@@ -3,6 +3,7 @@
 Status: living plan — delete this file when the implementation lands.
 Date: 2026-12-31
 RubyLLM target: 2.3.0 (latest, released 2026-12-23)
+Ruby target: >= 3.2 (`Data.define`; bump the gemspec when implementing)
 
 Deep research reports for RubyLLM. Hand it a question, get back a `Report`
 value object: markdown, verified citations, sources, usage. The gem has no
@@ -72,10 +73,10 @@ report = DeepResearch.research(
 
 report.status     # :completed | :budget_exhausted
 report.markdown   # the report
-report.citations  # [Citation(claim:, source_ids:, quote:, verified:)]
-report.sources    # [Source(id:, url:, title:, fetched_at:, snapshot_text:)]
+report.citations  # [Citation(claim:, quote:, source_id:, verified:)]
+report.sources    # [Source(id:, url:, title:, snapshot_text:)] — cited sources only
 report.usage      # Usage(tokens_in:, tokens_out:, search_units:, cost:, seconds:)
-report.to_h       # everything, JSON-ready
+report.to_h       # lean, JSON-ready; to_h(include_snapshots: true) for audit
 ```
 
 ### 4. Do whatever you want with it
@@ -119,6 +120,28 @@ report = DeepResearch.research(
   budget: { max_rounds: 2, max_sources: 20, max_cost: 1.50, max_seconds: 300 }
 )
 ```
+
+### Report shape
+
+Plain `Data.define` value objects; everything the pipeline needs beyond
+them stays internal.
+
+```ruby
+Report   = Data.define(:markdown, :citations, :sources, :usage, :status)
+Citation = Data.define(:claim, :quote, :source_id, :verified)
+Source   = Data.define(:id, :url, :title, :snapshot_text)
+Usage    = Data.define(:tokens_in, :tokens_out, :search_units, :cost, :seconds)
+```
+
+- `Citation` — one claim supported by one source: the claim text, the exact
+  supporting `quote` from the snapshot, the `source_id`, and the verifier's
+  `verified` flag. A claim corroborated by two sources is two citations.
+- `Source` — a cited source: `id` (matches `[id]` in markdown), `url`,
+  `title`, and `snapshot_text` (the fetched text verification ran against).
+  `Report#sources` lists only sources referenced by citations.
+- `to_h` — lean and JSON-ready: `Source#to_h` omits `snapshot_text` by
+  default. Pass `include_snapshots: true` for an audit copy with snapshot
+  text. Normalized URLs and fetch times stay in the SourceRegistry.
 
 ### Search and reader
 
@@ -254,7 +277,7 @@ DeepResearch
               +--------+--------+---------+-------+
                        |
                        v
-              findings (claim, source_ids[], quote)
+              findings (claim, source_id, quote)
                        |
                        v
               +-----------------+   gaps   +-------------------+
@@ -303,15 +326,17 @@ Researcher receives: { objective, boundaries, expected_output, initial_queries }
 |    | yes, or rounds / tool calls / budget hit                           |
 +----+--------------------------------------------------------------------+
         v
-Finding { claims: [{claim, source_ids, quote}], open_questions: [] }
+Finding { claims: [{claim, source_id, quote}], open_questions: [] }
 ```
 
 ### Cross-cutting
 
-- **SourceRegistry** — every search hit and fetched page goes through it:
-  normalize URL, dedupe, assign a stable integer id, keep the fetched text
-  snapshot. Findings and reports may only reference ids that exist in the
-  registry; a post-processor rejects unknown ids.
+- **SourceRegistry** — internal state every search hit and fetched page goes
+  through: normalized URL, dedupe, stable integer id, fetched_at, and the
+  fetched text snapshot. Findings and reports may only reference ids that
+  exist in the registry; a post-processor rejects unknown ids.
+  `Report#sources` projects only the cited sources (`id`, `url`, `title`,
+  `snapshot_text`).
 - **Budget guard** — checked between stages and inside tool loops. When a cap
   is hit, research stops and the run enters a forced "write with what you
   have" path (the final slice of the budget is reserved for Write + Verify).
@@ -334,7 +359,8 @@ Finding { claims: [{claim, source_ids, quote}], open_questions: [] }
 ## Design rules
 
 1. **Value objects in, value objects out.** `Report`, `Source`, `Citation`,
-   `Usage`, `Hit` are plain Ruby (Data/Struct-like) with `to_h` / `from_h`.
+   `Usage`, `Hit` are `Data.define` value objects with `to_h` (and `from_h`
+   where needed).
    No ActiveRecord, no ActiveJob, no persistence opinions.
 2. **All LLM calls through RubyLLM.** Structured output via `with_schema`
    (`Schematist::Schema` or raw JSON Schema) → `response.parsed`; tool calls
@@ -489,7 +515,7 @@ Gaps confirmed by the docs/source check:
 |---|---|---|---|
 | **Scope** | question (+ optional clarifications) | `{ brief, assumptions[], clarifying_questions[] }` | lead |
 | **Plan** | brief | `{ outline: [{section, points[]}], subtasks: [{objective, boundaries, expected_output}] }` | lead |
-| **Researcher** (xN) | one subtask | `{ claims: [{claim, source_ids[], quote}], open_questions[] }` | researcher |
+| **Researcher** (xN) | one subtask | `{ claims: [{claim, source_id, quote}], open_questions[] }` | researcher |
 | **Gap check** | brief, outline, findings | `{ covered, gaps: [{objective, reason}], contradictions[] }` | lead |
 | **Write** | outline + findings + sources | markdown, sections in outline order, `[id]` citations | lead |
 | **Verify** | claims + source snapshots | `{ claim, source_id, supported, quote, verdict: keep/drop/rewrite }` | lead |
@@ -541,11 +567,11 @@ module DeepResearch
   class ResearchRun                        # optional stepwise/checkpointable run
 
   class Report                             # markdown, citations, sources, usage, status
-  class Source                             # id, url, normalized_url, title, snapshot_text, fetched_at
-  class Citation                           # claim, source_ids, quote, verified
+  class Source                             # id, url, title, snapshot_text (cited only)
+  class Citation                           # claim, quote, source_id, verified
   class Usage                              # tokens_in, tokens_out, search_units, cost, seconds
   class Hit                                # title, url, snippet, published_on (optional)
-  class SourceRegistry                     # register(hit), fetch(id), snapshot!, find(id)
+  class SourceRegistry                     # internal: normalize, dedupe, fetched_at
 
   class Search                             # abstract base: #search(query, limit:) -> [Hit]
     class RubyLLM < Search; end            # default: wraps RubyLLM.search
