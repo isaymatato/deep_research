@@ -57,11 +57,10 @@ DeepResearch.configure do |config|
   # config.reader = MyReader.new
 
   # Persistence is optional; synchronous research uses an in-memory store.
-  # For stepwise job runs, pass your own models implementing the contract:
-  # config.persistence = DeepResearch::Persistence::Models.new(
-  #   runs: ResearchRunRecord,        # includes DeepResearch::RunRecord
-  #   artifacts: ResearchArtifact     # includes DeepResearch::ArtifactRecord
-  # )
+  # For stepwise job runs, inject an adapter over your own models; the
+  # model-backed contract follows the entity interface (see Background
+  # execution and Open questions).
+  # config.persistence = MyPersistence.new(...)
 
   config.budget.max_rounds = 3
   config.budget.max_sources = 30
@@ -389,19 +388,30 @@ it to completion in-process.
 - `run.step` performs one bounded unit — a stage, a researcher subtask, a
   write section, a verify batch. `run.finished?`, `run.status`, `run.report`
   expose progress and result.
-- Split persistence into **small control state** and **write-once
-  artifacts**. Control state (question, brief, outline, subtasks, source
-  metadata, budget spent, cursor, status) is a small versioned hash saved
-  after every step. Large data — snapshots (`sources/<id>`) and findings
-  per subtask (`findings/<id>`) — is written once and loaded only by the
-  step that needs it. Never round-trip the whole research corpus per step.
+- Persist **coherent records and relationships**, not one state hash. A run
+  has a small immutable header (question, clarifications, status, brief,
+  outline, cursor, usage) with related subtasks, source metadata, write-once
+  snapshots (`sources/<id>`), and write-once findings per subtask
+  (`findings/<id>`). Steps load only the records they need and commit only
+  what they produce; the whole research corpus never round-trips between
+  jobs.
+- The earlier control-state hash + deep-copy boundary was rejected: it
+  hides aliasing, grows with the corpus, encourages last-write-wins
+  clobbering, and turns the run row into a nested JSON ball. Immutable
+  records in separate per-entity collections make the boundary explicit
+  without defensive copying.
 - Persistence is an adapter, like `Search`/`Reader`. With
   `config.persistence` unset, `Persistence::Memory` serves synchronous runs
-  and tests. For jobs, pass `Persistence::Models.new(runs:, artifacts:)`
-  over two duck-typed model classes; optional `DeepResearch::RunRecord` /
-  `DeepResearch::ArtifactRecord` mixins provide the ActiveRecord
-  implementation. The gem owns no tables, migrations, models, or jobs, and
-  does not require ActiveRecord.
+  and tests. For jobs, inject an adapter over app-owned models behind the
+  same narrow repository interface; the final model-backed contract follows
+  the entity interface (see Open questions). The gem owns no tables,
+  migrations, models, or jobs, and does not require ActiveRecord.
+- Memory exposes granular reads and writes by id: `load_run`, `save_brief`,
+  `save_plan`, `subtask`, `subtasks_for`, `add_source`, `source_metadata`,
+  `write_snapshot`, `read_snapshot`, `write_findings`, `read_findings`,
+  `save_usage`, `claim_run`, and `release_claim`. Snapshots and findings are
+  written once as frozen values and loaded whole only by the step that
+  needs them.
 - Validate injected models at configure time (boot in Rails): required
   methods must respond; ActiveRecord mixins also check required columns.
   Fail with `ConfigurationError` naming what is missing.
@@ -419,9 +429,10 @@ it to completion in-process.
 - Parallel researchers can fan out one step job per subtask and fan in to
   Gap check with Solid Queue 1.7 or GoodJob batches.
 - Crash safety: a retried step may repeat model/search calls; completed
-  steps never re-run because control state is saved after each. Dedupe by
-  URL and claim. Budget usage lives in control state so `max_seconds` and
-  `max_cost` span the run. Claim the run row (token + lease, one job per
+  steps never re-run because each step commits its outputs as it goes
+  (brief, plan, subtask findings, snapshots, usage). Dedupe by URL and
+  claim. Budget usage lives in the run header so `max_seconds` and
+  `max_cost` span the run. Claim the run (token + lease, one job per
   run/step) so two workers cannot advance it; a recurring reconciler
   enqueues runs with expired claims or stale state, since job backends do
   not resume jobs from dead workers by themselves.
@@ -486,9 +497,11 @@ creating the same relative path there.
 7. **Plain Ruby orchestration.** No graph DSL. The pipeline reads top to
    bottom in one file.
 8. **Stepwise and persistence-agnostic.** `ResearchRun` is a stepwise state
-   machine with small control state and write-once artifacts behind a
-   configured persistence adapter. One `step` is one bounded unit. The gem
-   owns no tables, migrations, or jobs, and does not require ActiveRecord.
+   machine backed by coherent immutable records and write-once artifacts
+   through a configured persistence adapter. Steps load only what they need
+   and persist as they go; no state blob crosses the job boundary. One
+   `step` is one bounded unit. The gem owns no tables, migrations, or jobs,
+   and does not require ActiveRecord.
 
 ---
 
@@ -673,7 +686,7 @@ module DeepResearch
 
   module Persistence
     class Memory                           # default when persistence unset
-    class Models                           # runs:, artifacts: duck-typed model classes
+    class Models                           # adapter over app-owned models
   end
   module RunRecord; end                    # mixin for app run models
   module ArtifactRecord; end               # mixin for app artifact models
@@ -712,8 +725,12 @@ deep_research/
 │       ├── pipeline.rb
 │       ├── research_run.rb              # stepwise state machine: start/find/step/report
 │       ├── persistence/
-│       │   ├── memory.rb                # default store for sync runs and tests
-│       │   ├── models.rb                # duck-typed adapter over runs:/artifacts: models
+│       │   ├── run.rb                   # immutable run header record
+│       │   ├── subtask.rb               # immutable subtask record
+│       │   ├── source.rb                # immutable source metadata record
+│       │   ├── findings.rb              # Claim and Findings records
+│       │   ├── memory.rb                # default entity store for sync runs and tests
+│       │   ├── models.rb                # duck-typed adapter over app-owned models
 │       │   ├── run_record.rb            # DeepResearch::RunRecord mixin
 │       │   └── artifact_record.rb       # DeepResearch::ArtifactRecord mixin
 │       ├── report.rb
@@ -903,13 +920,15 @@ Verification is classifier-first; the lead model is only the fallback.
    measured values with the classifier model version they were calibrated on;
    re-measure on any model bump.
 7. **Persistence scaffolding.** Keep the gem free of tables and jobs, and
-   ship an optional Rails generator that scaffolds app-owned migrations and
-   models (`RunRecord`/`ArtifactRecord`), a step job, and a stale-run
-   reconciler. Decide default table/model names and whether the template
+   ship an optional Rails generator that scaffolds app-owned models and
+   relationships for runs, subtasks, sources/snapshots, and findings, a step
+   job, and a stale-run reconciler. Decide the model-backed adapter contract
+   (`RunRecord`/`ArtifactRecord` coverage or a repository interface over
+   related models), default table/model names, and whether the template
    wraps `ResearchRun#step` in `ActiveJob::Continuable`, self-enqueues
    job-per-step, or both.
-8. **State and artifact contracts.** Version control-state shape
-   (`state_version`) and artifact key scheme (`sources/<id>`,
+8. **Record and artifact contracts.** Freeze record fields and the status
+   vocabulary, and decide artifact key scheme (`sources/<id>`,
    `findings/<id>`). Decide snapshot storage (artifact table text vs
    ActiveStorage/S3), retention/cleanup, and size guidance for custom
    stores. Validate injected models at boot for required methods/columns.
@@ -936,7 +955,10 @@ short commit SHA in the Commit column.
 | 5 | `feat: Search and Reader contracts` — shipped (`08515ec`) | abstract Search/Reader bases, Search::Result, subclass validation, tests |
 | 6 | `feat: default RubyLLM search and reader adapters` — shipped (`ba85b4d`) | Search::RubyLLM, Reader::RubyLLM delegating provider selection to RubyLLM, tests with stubbed RubyLLM |
 | 7 | `feat: source registry` — shipped (`0c956be`) | URL normalization, dedupe, stable ids, register/find, snapshot hooks, tests |
-| 8 | `feat: persistence contract with memory store` | Persistence::Memory control-state + write-once artifacts + claims, tests |
+| 8a | `feat: add run and subtask records with memory persistence` | immutable Run/Subtask records, granular run/subtask persistence, tests |
+| 8b | `feat: add source and snapshot persistence to memory store` | immutable source metadata, URL dedupe, write-once snapshots, tests |
+| 8c | `feat: add findings persistence to memory store` | immutable Claim/Findings records per subtask, write-once, tests |
+| 8d | `feat: add run claims to memory persistence` | token/lease claims, release, expired claims, tests |
 | 9 | `feat: prompt renderer helper` | Prompts registers app root, memoizes static prompts; shared partials + first prompt; smoke test |
 | 10 | `feat: scope stage gated by Scope classifier` | Judges::Scope, Stages::Scope, prompt, skip-LLM and rewrite paths, tests |
 | 11 | `feat: plan stage with subtask dedupe` | Judges::Relevance overlap, Stages::Plan, prompt, tests |
