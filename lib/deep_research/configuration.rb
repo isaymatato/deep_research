@@ -27,7 +27,11 @@ module DeepResearch
     end
 
     def search=(search)
-      @search = validate_adapter(search, Search, :search)
+      unless search.nil? || search.is_a?(Search)
+        raise ConfigurationError, "search must be a DeepResearch::Search, got #{search.class}"
+      end
+
+      @search = search
     end
 
     def reader
@@ -35,15 +39,11 @@ module DeepResearch
     end
 
     def reader=(reader)
-      @reader = validate_adapter(reader, Reader, :reader)
-    end
+      unless reader.nil? || reader.is_a?(Reader)
+        raise ConfigurationError, "reader must be a DeepResearch::Reader, got #{reader.class}"
+      end
 
-    private
-
-    def validate_adapter(value, klass, name)
-      return value if value.nil? || value.is_a?(klass)
-
-      raise ConfigurationError, "#{name} must be a #{klass} instance"
+      @reader = reader
     end
   end
 end
