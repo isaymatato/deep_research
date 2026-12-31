@@ -46,4 +46,11 @@ class ConfigurationTest < DeepResearchTestCase
     assert_instance_of search_class, config.search
     assert_instance_of reader_class, config.reader
   end
+
+  def test_defaults_search_and_reader_to_ruby_llm_adapters
+    config = DeepResearch::Configuration.new
+
+    assert_instance_of DeepResearch::Search::RubyLLM, config.search
+    assert_instance_of DeepResearch::Reader::RubyLLM, config.reader
+  end
 end

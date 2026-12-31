@@ -4,7 +4,6 @@ module DeepResearch
   class Configuration
     attr_accessor :lead_model, :researcher_model, :classifier_model,
                   :persistence, :thresholds, :budget
-    attr_reader :search, :reader
 
     def initialize(lead_model: nil, researcher_model: nil, classifier_model: nil,
                    search: nil, reader: nil, persistence: nil, thresholds: {}, budget: nil)
@@ -23,8 +22,16 @@ module DeepResearch
                 end
     end
 
+    def search
+      @search ||= Search::RubyLLM.new
+    end
+
     def search=(search)
       @search = validate_adapter(search, Search, :search)
+    end
+
+    def reader
+      @reader ||= Reader::RubyLLM.new
     end
 
     def reader=(reader)
