@@ -16,6 +16,8 @@ require_relative "deep_research/source_registry"
 require_relative "deep_research/prompts"
 require_relative "deep_research/usage"
 require_relative "deep_research/report"
+require_relative "deep_research/judges/scope"
+require_relative "deep_research/stages/scope"
 
 module DeepResearch
   def self.config
