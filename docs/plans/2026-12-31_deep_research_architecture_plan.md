@@ -56,12 +56,9 @@ DeepResearch.configure do |config|
   # config.search = MySearch.new
   # config.reader = MyReader.new
 
-  # Persistence is optional; synchronous research uses an in-memory store.
-  # For stepwise job runs, pass your own models implementing the contract:
-  # config.persistence = DeepResearch::Persistence::Models.new(
-  #   runs: ResearchRunRecord,        # includes DeepResearch::RunRecord
-  #   artifacts: ResearchArtifact     # includes DeepResearch::ArtifactRecord
-  # )
+  # Persistence is deferred until stages reveal the state shape (see
+  # "Persistence pivot"). The config.persistence contract will be decided
+  # after the stages and pipeline exist.
 
   config.budget.max_rounds = 3
   config.budget.max_sources = 30
@@ -124,8 +121,9 @@ class ResearchStepJob < ApplicationJob
 end
 ```
 
-`ResearchRun` saves control state and artifacts through your configured
-persistence adapter; the gem ships no tables, migrations, or jobs.
+The job example above is the intended shape. Persistence APIs are deferred
+until stages reveal what crosses a step boundary (see "Persistence pivot");
+the gem ships no tables, migrations, or jobs.
 
 ### 6. Override the budget per call (optional)
 
@@ -389,29 +387,25 @@ it to completion in-process.
 - `run.step` performs one bounded unit — a stage, a researcher subtask, a
   write section, a verify batch. `run.finished?`, `run.status`, `run.report`
   expose progress and result.
-- Split persistence into **small control state** and **write-once
-  artifacts**. Control state (question, brief, outline, subtasks, source
-  metadata, budget spent, cursor, status) is a small versioned hash saved
-  after every step. Large data — snapshots (`sources/<id>`) and findings
-  per subtask (`findings/<id>`) — is written once and loaded only by the
-  step that needs it. Never round-trip the whole research corpus per step.
-- Persistence is an adapter, like `Search`/`Reader`. With
-  `config.persistence` unset, `Persistence::Memory` serves synchronous runs
-  and tests. For jobs, pass `Persistence::Models.new(runs:, artifacts:)`
-  over two duck-typed model classes; optional `DeepResearch::RunRecord` /
-  `DeepResearch::ArtifactRecord` mixins provide the ActiveRecord
-  implementation. The gem owns no tables, migrations, models, or jobs, and
+- Persistence is **deferred** until the stages and pipeline reveal what
+  actually crosses a step boundary. A first attempt (immutable records plus
+  `Persistence::Memory`) was closed without merging: it rebuilt an
+  ActiveRecord-like persistence layer inside the gem and designed state
+  before any stage existed. Do not commit to `Persistence::Memory` /
+  `Persistence::Models` or a record schema yet.
+- The eventual design must keep the job boundary small: one bounded step per
+  job, loading only what that step needs and committing outputs as it goes.
+  After the stages exist, choose between optional ActiveRecord integration
+  over app-owned models/migrations and a narrow repository port backed by a
+  real adapter. The gem owns no tables, migrations, models, or jobs, and
   does not require ActiveRecord.
-- Validate injected models at configure time (boot in Rails): required
-  methods must respond; ActiveRecord mixins also check required columns.
-  Fail with `ConfigurationError` naming what is missing.
 - The gem has no ActiveJob or Rails dependency. The job examples in this
   plan and the optional generator are app-side recipes; `ResearchRun#step`
   can be driven by any scheduler or worker.
 - One bounded step per job execution: `ResearchRun.find(id)`, `run.step`,
   enqueue the next job unless `run.finished?`. Model, classifier, search,
-  and reader calls are stateless inside the step; only control state and
-  new artifacts cross the job boundary.
+  and reader calls are stateless inside the step; only the state and outputs
+  that step needs cross the job boundary.
 - Rails 8.1+ alternative: include `ActiveJob::Continuable`, loop
   `run.step`, and `job_step.checkpoint!` after each step. Use
   `isolated: true` for one execution per step; the plain step job above
@@ -419,14 +413,47 @@ it to completion in-process.
 - Parallel researchers can fan out one step job per subtask and fan in to
   Gap check with Solid Queue 1.7 or GoodJob batches.
 - Crash safety: a retried step may repeat model/search calls; completed
-  steps never re-run because control state is saved after each. Dedupe by
-  URL and claim. Budget usage lives in control state so `max_seconds` and
-  `max_cost` span the run. Claim the run row (token + lease, one job per
+  steps never re-run because each step commits its outputs as it goes.
+  Dedupe by URL and claim. Budget usage spans the run so `max_seconds` and
+  `max_cost` apply across steps. Claim the run (token + lease, one job per
   run/step) so two workers cannot advance it; a recurring reconciler
   enqueues runs with expired claims or stale state, since job backends do
   not resume jobs from dead workers by themselves.
 - Apps needing queryable step history, timers, durable waits, or human
   approvals can drive the same `run.step` from a durable orchestrator.
+
+#### Persistence pivot (2026-12-31)
+
+The branch `feat/entity-persistence-memory` (PR #4) was closed without
+merging. It introduced immutable `Persistence::Run`, `Subtask`, `Source`,
+`Claim`, and `Findings` records plus `Persistence::Memory` with granular
+CRUD, relationships, opaque IDs, write-once snapshots/findings, and
+mutex-based claims, with `Persistence::Models` planned as a mirror.
+
+That path was wrong for this gem:
+
+- It rebuilt an ActiveRecord-like persistence layer inside the gem: entity
+  records, relationships, identity allocation, write-once constraints, and
+  lease claims. The model-backed adapter would have had to reimplement the
+  same broad contract, pushing complexity onto consumers instead of making
+  persistence leaner.
+- Its semantics only approximated a database. Memory claims relied on a
+  Ruby mutex, IDs were opaque handles, and write-once checks lived in Ruby;
+  a real adapter would need row locks, unique constraints, and transactions
+  to match. Testing against the fake store would not prove the real adapter.
+- It designed the run state shape before any stage existed. Scope, Plan,
+  Researcher, Write, and Verify have not yet defined what actually needs to
+  cross a step boundary, so the entity schema and interface were guesses.
+- The ID debate (UUIDs, sequential integers, opaque handles, injected
+  generators) was a symptom of the same mistake: owning identity and
+  persistence policy in the gem rather than in the consumer's models.
+
+What we are doing instead: delay the persistence decision. Build the prompt
+helper, stages, and pipeline against plain domain objects in memory first;
+use those stages to learn what each step needs to load and commit. Then
+choose either optional ActiveRecord integration (consumer-owned models,
+migrations, IDs, relations, transactions, locking) or a narrow repository
+port backed by a real adapter. Do not build a homegrown in-memory ORM.
 
 ### Prompts
 
@@ -486,9 +513,11 @@ creating the same relative path there.
 7. **Plain Ruby orchestration.** No graph DSL. The pipeline reads top to
    bottom in one file.
 8. **Stepwise and persistence-agnostic.** `ResearchRun` is a stepwise state
-   machine with small control state and write-once artifacts behind a
-   configured persistence adapter. One `step` is one bounded unit. The gem
-   owns no tables, migrations, or jobs, and does not require ActiveRecord.
+   machine; one `step` is one bounded unit. Persistence is deferred until
+   stages reveal the shape; prefer optional ActiveRecord integration or a
+   narrow repository port backed by a real adapter over a homegrown ORM.
+   The gem owns no tables, migrations, or jobs, and does not require
+   ActiveRecord.
 
 ---
 
@@ -607,10 +636,8 @@ Gaps confirmed by the docs/source check:
   optional recipes subclassing our base classes.
 - No source registry, URL dedupe/snapshot storage, claim verification, or orchestration DSL.
 - Durable `step` loops expect a persisted RubyLLM chat (Rails persistence);
-  our persistence-agnostic `ResearchRun#step` keeps small control state and
-  write-once artifacts behind a persistence adapter instead — app-owned
-  models via `Persistence::Models` plus mixins, or a custom duck-typed
-  adapter.
+  our `ResearchRun#step` persistence design is deferred until stages reveal
+  the shape (see "Persistence pivot").
 
 ---
 
@@ -671,12 +698,9 @@ module DeepResearch
     # step, finished?, status, report, id
   end
 
-  module Persistence
-    class Memory                           # default when persistence unset
-    class Models                           # runs:, artifacts: duck-typed model classes
-  end
-  module RunRecord; end                    # mixin for app run models
-  module ArtifactRecord; end               # mixin for app artifact models
+  # Persistence API (Persistence::Memory, Persistence::Models, RunRecord,
+  # ArtifactRecord) is deferred until stages reveal the shape.
+  # See "Persistence pivot".
 
   class Configuration                      # models, search/reader, classifier, thresholds, budget, persistence
   class ConfigurationError
@@ -711,11 +735,7 @@ deep_research/
 │       ├── prompts.rb                   # registers lib/deep_research/prompts; memoizes static prompts
 │       ├── pipeline.rb
 │       ├── research_run.rb              # stepwise state machine: start/find/step/report
-│       ├── persistence/
-│       │   ├── memory.rb                # default store for sync runs and tests
-│       │   ├── models.rb                # duck-typed adapter over runs:/artifacts: models
-│       │   ├── run_record.rb            # DeepResearch::RunRecord mixin
-│       │   └── artifact_record.rb       # DeepResearch::ArtifactRecord mixin
+│       ├── persistence/                 # deferred; shape follows stages (see "Persistence pivot")
 │       ├── report.rb
 │       ├── citation.rb
 │       ├── source.rb
@@ -863,8 +883,8 @@ Verification is classifier-first; the lead model is only the fallback.
 ## Non-goals (v0.x)
 
 - No gem-owned database tables, migrations, ActiveRecord models, or job
-  classes. Persistence is a configured adapter over app-owned models; the
-  in-memory store covers synchronous use.
+  classes. Persistence is deferred until stages reveal the shape; the closed
+  in-memory ORM branch is not the design.
 - No web UI, no chat interface, no CLI (a thin `bin/research` example may come
   later).
 - No provider-hosted deep research passthrough (`RubyLLM.research` /
@@ -902,18 +922,13 @@ Verification is classifier-first; the lead model is only the fallback.
    frozen before calls, held-out run, repeat-call spread recorded. Publish
    measured values with the classifier model version they were calibrated on;
    re-measure on any model bump.
-7. **Persistence scaffolding.** Keep the gem free of tables and jobs, and
-   ship an optional Rails generator that scaffolds app-owned migrations and
-   models (`RunRecord`/`ArtifactRecord`), a step job, and a stale-run
-   reconciler. Decide default table/model names and whether the template
-   wraps `ResearchRun#step` in `ActiveJob::Continuable`, self-enqueues
-   job-per-step, or both.
-8. **State and artifact contracts.** Version control-state shape
-   (`state_version`) and artifact key scheme (`sources/<id>`,
-   `findings/<id>`). Decide snapshot storage (artifact table text vs
-   ActiveStorage/S3), retention/cleanup, and size guidance for custom
-   stores. Validate injected models at boot for required methods/columns.
-9. **Eval.** Small eval set of real questions graded with `RubyLLM::Evaluation`
+7. **Persistence posture and contracts.** Deferred until stages and the
+   pipeline reveal the state shape. Choose between optional ActiveRecord
+   integration over app-owned models/migrations and a narrow repository port
+   backed by a real adapter; decide records, artifacts, locking, and
+   scaffolding together once that shape is known. Do not build a homegrown
+   in-memory ORM.
+8. **Eval.** Small eval set of real questions graded with `RubyLLM::Evaluation`
    (YAML dataset + Minitest integration) plus the programmatic citation
    checks, kept in `eval/`.
 
@@ -927,6 +942,14 @@ with its tests, leaves the suite green, and fits one sitting — roughly
 past that. Tag 0.1.0 when the series is complete. Shipped entries carry their
 short commit SHA in the Commit column.
 
+**Persistence deferred.** Entry 8 (and persistence-dependent entries 19–20
+and 22–24) are on hold. A prior branch (immutable entity records plus
+`Persistence::Memory`) was closed without merging: it imitated an
+ActiveRecord layer inside the gem and designed state before any stage
+existed. Build prompts, stages, and the pipeline next; revisit persistence
+once those show what must cross a step boundary. The next branch is prompts
+plus Scope (entries 9–10).
+
 | # | Commit | Adds |
 |---|---|---|
 | 1 | `chore: scaffold gem and Minitest harness` — shipped (`47c42b6`) | gemspec (Ruby >= 3.3; minitest, rake dev deps), entry point, version, errors, test_helper (RubyLLM::TestHelper + prevent_stray_requests), Rakefile, smoke test |
@@ -936,7 +959,7 @@ short commit SHA in the Commit column.
 | 5 | `feat: Search and Reader contracts` — shipped (`08515ec`) | abstract Search/Reader bases, Search::Result, subclass validation, tests |
 | 6 | `feat: default RubyLLM search and reader adapters` — shipped (`ba85b4d`) | Search::RubyLLM, Reader::RubyLLM delegating provider selection to RubyLLM, tests with stubbed RubyLLM |
 | 7 | `feat: source registry` — shipped (`0c956be`) | URL normalization, dedupe, stable ids, register/find, snapshot hooks, tests |
-| 8 | `feat: persistence contract with memory store` | Persistence::Memory control-state + write-once artifacts + claims, tests |
+| 8 | `persistence contract` — **deferred** | Revisit after stages reveal state shape; choose AR-first optional integration or narrow repository port. |
 | 9 | `feat: prompt renderer helper` | Prompts registers app root, memoizes static prompts; shared partials + first prompt; smoke test |
 | 10 | `feat: scope stage gated by Scope classifier` | Judges::Scope, Stages::Scope, prompt, skip-LLM and rewrite paths, tests |
 | 11 | `feat: plan stage with subtask dedupe` | Judges::Relevance overlap, Stages::Plan, prompt, tests |
@@ -947,12 +970,12 @@ short commit SHA in the Commit column.
 | 16 | `feat: write stage with routing and citation repair` | Judges::Routing, Stages::Write, prompt, uncited check, tests |
 | 17 | `feat: verify stage with quote check and Support fallback` | Judges::Support, Stages::Verify, prompt, verified citations, tests |
 | 18 | `feat: pipeline orchestration` | Pipeline runs stages in order, gap loop, parallel researchers/budget checks, tests |
-| 19 | `feat: ResearchRun state machine` | start/find/step/finished?/status/report; control state vs artifacts; budget across steps; tests |
-| 20 | `feat: synchronous DeepResearch.research` | research convenience loops ResearchRun over Memory; end-to-end test with TestHelper + fake adapters |
+| 19 | `feat: ResearchRun state machine` — **deferred** | Revisit with persistence posture; start/find/step/finished?/status/report; budget across steps; tests |
+| 20 | `feat: synchronous DeepResearch.research` — **deferred** | Revisit with ResearchRun/persistence; research convenience + end-to-end test with TestHelper + fake adapters |
 | 21 | `test: add opt-in live smoke script and eval dataset` | `script/live_smoke.rb` (RUBY_LLM_LIVE gate, capped budget, structural assertions), initial `eval/` case, `rake live`/`rake eval` tasks |
-| 22 | `feat: model-backed persistence adapter` | Persistence::Models over duck-typed runs:/artifacts: classes; boot validation; tests |
-| 23 | `feat: RunRecord and ArtifactRecord mixins` | AR-style mixins, column validation, tests |
-| 24 | `feat: Rails generator for tables, step job, and reconciler` | app-owned migrations/models, ResearchStepJob, ResumeStalledRunsJob templates; generator tests |
+| 22 | `feat: model-backed persistence adapter` — **deferred** | Revisit with persistence posture |
+| 23 | `feat: RunRecord and ArtifactRecord mixins` — **deferred** | Revisit with persistence posture |
+| 24 | `feat: Rails generator for tables, step job, and reconciler` — **deferred** | Revisit with persistence posture |
 
 ### After 0.1.0
 
