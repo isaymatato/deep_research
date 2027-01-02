@@ -3,28 +3,9 @@
 module DeepResearch
   module Stages
     class Plan
-      Section = Data.define(:section, :points) do
-        def initialize(section:, points: [])
-          super(section: section.to_s, points: Array(points).map(&:to_s).freeze)
-        end
-      end
-
-      Subtask = Data.define(:objective, :boundaries, :expected_output, :initial_queries) do
-        def initialize(objective:, boundaries:, expected_output:, initial_queries: [])
-          super(
-            objective: objective.to_s,
-            boundaries: boundaries.to_s,
-            expected_output: expected_output.to_s,
-            initial_queries: Array(initial_queries).map(&:to_s).freeze
-          )
-        end
-      end
-
-      Result = Data.define(:outline, :subtasks) do
-        def initialize(outline: [], subtasks: [])
-          super(outline: Array(outline).freeze, subtasks: Array(subtasks).freeze)
-        end
-      end
+      Section = Data.define(:section, :points)
+      Subtask = Data.define(:objective, :boundaries, :expected_output, :initial_queries)
+      Result = Data.define(:outline, :subtasks)
 
       def initialize(config: DeepResearch.config)
         @config = config
@@ -60,10 +41,10 @@ module DeepResearch
       end
 
       def build_result(data)
-        outline = Array(data.fetch("outline")).map do |item|
-          Section.new(section: item.fetch("section"), points: item.fetch("points", []))
+        outline = data.fetch("outline").map do |item|
+          Section.new(section: item.fetch("section"), points: item.fetch("points"))
         end
-        subtasks = Array(data.fetch("subtasks")).map do |item|
+        subtasks = data.fetch("subtasks").map do |item|
           Subtask.new(
             objective: item.fetch("objective"),
             boundaries: item.fetch("boundaries"),
