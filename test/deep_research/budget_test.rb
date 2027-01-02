@@ -7,7 +7,7 @@ class BudgetTest < DeepResearchTestCase
     budget = DeepResearch::Budget.new
 
     assert_equal 3, budget.max_rounds
-    assert_equal 4, budget.max_researchers
+    assert_equal 5, budget.max_researchers
     assert_equal 12, budget.max_tool_calls_per_researcher
     assert_equal 30, budget.max_sources
     assert_nil budget.max_tokens

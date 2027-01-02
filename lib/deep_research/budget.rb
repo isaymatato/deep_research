@@ -4,7 +4,7 @@ module DeepResearch
   class Budget
     DEFAULTS = {
       max_rounds: 3,
-      max_researchers: 4,
+      max_researchers: 5,
       max_tool_calls_per_researcher: 12,
       max_sources: 30,
       max_tokens: nil,
