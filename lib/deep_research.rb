@@ -14,10 +14,13 @@ require_relative "deep_research/citation"
 require_relative "deep_research/source"
 require_relative "deep_research/source_registry"
 require_relative "deep_research/prompts"
+require_relative "deep_research/schemas/scope_schema"
+require_relative "deep_research/schemas/plan_schema"
 require_relative "deep_research/usage"
 require_relative "deep_research/report"
 require_relative "deep_research/judges/scope"
 require_relative "deep_research/stages/scope"
+require_relative "deep_research/stages/plan"
 
 module DeepResearch
   def self.config

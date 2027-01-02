@@ -16,6 +16,7 @@ Gem::Specification.new do |spec|
   spec.required_ruby_version = ">= 3.3.0"
 
   spec.add_dependency "ruby_llm", "~> 2.3"
+  spec.add_dependency "schematist", "~> 1.1"
 
   spec.metadata = {
     "homepage_uri"          => spec.homepage,

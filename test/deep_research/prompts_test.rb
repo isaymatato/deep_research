@@ -11,10 +11,13 @@ class PromptsTest < DeepResearchTestCase
   end
 
   def test_renders_shipped_prompts_and_shared_partials
-    prompt = DeepResearch::Prompts.render("stages/scope")
+    scope = DeepResearch::Prompts.render("stages/scope")
+    plan = DeepResearch::Prompts.render("stages/plan")
 
-    assert_includes prompt, "Ground every claim in source text."
-    assert_includes prompt, "Rewrite the user's question into a"
+    assert_includes scope, "Ground every claim in source text."
+    assert_includes scope, "Rewrite the user's question into a"
+    assert_includes plan, "Ground every claim in source text."
+    assert_includes plan, "initial_queries: 2-4 distinct search queries"
   end
 
   def test_static_prompts_are_memoized

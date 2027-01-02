@@ -546,7 +546,7 @@ skipped — it never fails open into a pass or a drop.
 | Step | Today (LLM) | Classifier takes | LLM still does |
 |---|---|---|---|
 | **Scope** | question → brief + assumptions + clarifying questions | `Scope`: is the question self-contained? If yes, skip the LLM — brief = question. | rewrite and clarifying text only when not self-contained |
-| **Plan** | brief → outline + subtasks | `Relevance`: pairwise subtask overlap → drop/merge duplicates before researchers spawn | outline, subtasks, and each subtask's `initial_queries` |
+| **Plan** | brief → outline + subtasks | — (v1: bounded by `max_researchers`; distinct subtasks required; overlap dedupe deferred until real plans show wasted spend) | outline, subtasks, and each subtask's `initial_queries` |
 | **Researcher: result triage** | decide what to read from results | `Relevance`: probability per result that it helps the objective; read top results above threshold | — |
 | **Researcher: page quality** | (LLM would read garbage) | `Relevance`: choice `usable` / `paywall` / `error` / `empty` | — |
 | **Researcher: chunk filter** | LLM reads the whole page | `Relevance`: probability/score per chunk against objective + expected_output; only relevant chunks are extracted | — |
@@ -646,7 +646,7 @@ Gaps confirmed by the docs/source check:
 | Stage | Input | Output (schema) | Model role |
 |---|---|---|---|
 | **Scope** | question (+ optional clarifications) | `{ brief, assumptions[], clarifying_questions[] }` | lead |
-| **Plan** | brief | `{ outline: [{section, points[]}], subtasks: [{objective, boundaries, expected_output}] }` | lead |
+| **Plan** | brief | `{ outline: [{section, points[]}], subtasks: [{objective, boundaries, expected_output, initial_queries[]}] }` — at most `max_researchers` | lead |
 | **Researcher** (xN) | one subtask | `{ claims: [{claim, source_id, quote}], open_questions[] }` | researcher |
 | **Gap check** | brief, outline, findings | `{ covered, gaps: [{objective, reason}], contradictions[] }` | lead |
 | **Write** | outline + findings + sources | markdown, sections in outline order, `[id]` citations | lead |
@@ -660,11 +660,15 @@ Stage notes:
   In one-shot mode clarifying questions are recorded in `Report#brief`
   metadata; callers can answer them with
   `DeepResearch.research(question, clarifications: { "..." => "..." })`.
-- **Plan** chooses the number and shape of subtasks, plus each subtask's
-  `initial_queries` so researchers need no first THINK call. Subtasks must be
-  self-contained: objective, boundaries ("don't research X"), expected
-  output. `Judges::Relevance` drops/merges duplicate subtasks before
-  researchers spawn.
+- **Plan** chooses the number and shape of subtasks, up to
+  `budget.max_researchers` (default 5; broader-first when the brief needs
+  it, never a forced count), plus each subtask's tailored `initial_queries`
+  so researchers need no first THINK call. Subtasks must be self-contained:
+  objective, boundaries ("don't research X"), expected output, and starter
+  queries. No pairwise overlap classifier in v1; the prompt and schema
+  require distinct, non-overlapping subtasks. Revisit dedupe only if real
+  plans show material duplicate spend. Nested researchers remain future
+  work: 3–5 per level with a global budget.
 - **Researcher** runs classifier-gated search → read → extract → sufficiency
   inside its own context and returns only findings — never its transcript.
   Hits, pages, and chunks are triaged by `Judges::Relevance` before any LLM
@@ -741,6 +745,9 @@ deep_research/
 │       ├── source.rb
 │       ├── usage.rb
 │       ├── source_registry.rb           # internal state: ids, normalized URLs, snapshots
+│       ├── schemas/
+│       │   ├── scope_schema.rb
+│       │   └── plan_schema.rb
 │       ├── prompts/
 │       │   ├── shared/
 │       │   │   ├── _grounding_rules.txt.erb
@@ -797,7 +804,8 @@ deep_research/
 ### Testing
 
 - Minitest (`Minitest::Test`, `assert_*`) — Rails 8 default, low dependency,
-  no DSL. Runtime dependency stays RubyLLM only.
+  no DSL. Runtime dependencies stay RubyLLM and Schematist (which RubyLLM
+  already requires; we declare it directly because our schemas use it).
 - Use `RubyLLM::TestHelper` for model and judge calls: `stub_replies`,
   `stub_judge`, `assert_llm_requested`, `assert_no_llm_requests`. It runs
   our real pipeline and schemas with only the provider boundary stubbed.
@@ -847,7 +855,7 @@ Defaults (tunable per call):
 | Cap | Default | Where enforced |
 |---|---|---|
 | `max_rounds` (gap-check loops) | 3 | Pipeline |
-| `max_researchers` (per round) | 4 | Pipeline |
+| `max_researchers` (per round; caps Plan subtasks and researchers) | 5 | Pipeline/Plan |
 | `max_tool_calls_per_researcher` | 12 | Researcher tool loop |
 | `max_sources` | 30 | SourceRegistry |
 | `max_tokens` | provider-agnostic count via RubyLLM | Budget guard |
@@ -962,7 +970,7 @@ shipped; next is the Plan stage (entry 11).
 | 8 | `persistence contract` — **deferred** | Revisit after stages reveal state shape; choose AR-first optional integration or narrow repository port. |
 | 9 | `feat: prompt renderer helper` — shipped (`7e22904`) | Prompts registers app root, memoizes static prompts; shared partials + first prompt; smoke test |
 | 10 | `feat: scope stage gated by Scope classifier` — shipped (`cd7b097`) | Judges::Scope, Stages::Scope, prompt, skip-LLM and rewrite paths, tests |
-| 11 | `feat: plan stage with subtask dedupe` | Judges::Relevance overlap, Stages::Plan, prompt, tests |
+| 11 | `feat: plan stage with bounded subtasks` | Stages::Plan + prompt/schema, per-subtask initial_queries capped by max_researchers (default 5), tests; no pairwise overlap classifier in v1 |
 | 12 | `feat: researcher searches and reads one subtask` | Stages::Researcher skeleton: queries → Search → registry → Reader snapshot, tests |
 | 13 | `feat: classifier gates for research results, pages, and chunks` | Relevance questions/thresholds/filtering, prompts, tests |
 | 14 | `feat: researcher extracts claims and checks sufficiency` | Sufficiency judge, extract/follow-up prompts, claim dedupe, findings, tests |
