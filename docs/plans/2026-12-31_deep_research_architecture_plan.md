@@ -947,8 +947,8 @@ and 22–24) are on hold. A prior branch (immutable entity records plus
 `Persistence::Memory`) was closed without merging: it imitated an
 ActiveRecord layer inside the gem and designed state before any stage
 existed. Build prompts, stages, and the pipeline next; revisit persistence
-once those show what must cross a step boundary. The next branch is prompts
-plus Scope (entries 9–10).
+once those show what must cross a step boundary. Prompts and Scope are
+shipped; next is the Plan stage (entry 11).
 
 | # | Commit | Adds |
 |---|---|---|
@@ -960,8 +960,8 @@ plus Scope (entries 9–10).
 | 6 | `feat: default RubyLLM search and reader adapters` — shipped (`ba85b4d`) | Search::RubyLLM, Reader::RubyLLM delegating provider selection to RubyLLM, tests with stubbed RubyLLM |
 | 7 | `feat: source registry` — shipped (`0c956be`) | URL normalization, dedupe, stable ids, register/find, snapshot hooks, tests |
 | 8 | `persistence contract` — **deferred** | Revisit after stages reveal state shape; choose AR-first optional integration or narrow repository port. |
-| 9 | `feat: prompt renderer helper` | Prompts registers app root, memoizes static prompts; shared partials + first prompt; smoke test |
-| 10 | `feat: scope stage gated by Scope classifier` | Judges::Scope, Stages::Scope, prompt, skip-LLM and rewrite paths, tests |
+| 9 | `feat: prompt renderer helper` — shipped (`7e22904`) | Prompts registers app root, memoizes static prompts; shared partials + first prompt; smoke test |
+| 10 | `feat: scope stage gated by Scope classifier` — shipped (`cd7b097`) | Judges::Scope, Stages::Scope, prompt, skip-LLM and rewrite paths, tests |
 | 11 | `feat: plan stage with subtask dedupe` | Judges::Relevance overlap, Stages::Plan, prompt, tests |
 | 12 | `feat: researcher searches and reads one subtask` | Stages::Researcher skeleton: queries → Search → registry → Reader snapshot, tests |
 | 13 | `feat: classifier gates for research results, pages, and chunks` | Relevance questions/thresholds/filtering, prompts, tests |
