@@ -801,7 +801,8 @@ deep_research/
 ### Testing
 
 - Minitest (`Minitest::Test`, `assert_*`) — Rails 8 default, low dependency,
-  no DSL. Runtime dependency stays RubyLLM only.
+  no DSL. Runtime dependencies stay RubyLLM and Schematist (which RubyLLM
+  already requires; we declare it directly because our schemas use it).
 - Use `RubyLLM::TestHelper` for model and judge calls: `stub_replies`,
   `stub_judge`, `assert_llm_requested`, `assert_no_llm_requests`. It runs
   our real pipeline and schemas with only the provider boundary stubbed.
