@@ -745,6 +745,9 @@ deep_research/
 │       ├── source.rb
 │       ├── usage.rb
 │       ├── source_registry.rb           # internal state: ids, normalized URLs, snapshots
+│       ├── schemas/
+│       │   ├── scope_schema.rb
+│       │   └── plan_schema.rb
 │       ├── prompts/
 │       │   ├── shared/
 │       │   │   ├── _grounding_rules.txt.erb

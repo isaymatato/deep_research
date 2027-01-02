@@ -13,17 +13,6 @@ module DeepResearch
         end
       end
 
-      SCHEMA = {
-        type: "object",
-        properties: {
-          brief: { type: "string" },
-          assumptions: { type: "array", items: { type: "string" } },
-          clarifying_questions: { type: "array", items: { type: "string" } }
-        },
-        required: %w[brief assumptions clarifying_questions],
-        additionalProperties: false
-      }.freeze
-
       def initialize(config: DeepResearch.config, judge: Judges::Scope)
         @config = config
         @judge = judge
@@ -60,7 +49,7 @@ module DeepResearch
         options = @config.lead_model ? { model: @config.lead_model } : {}
         ::RubyLLM.chat(**options)
                   .with_instructions(Prompts.static("stages/scope"))
-                  .with_schema(SCHEMA)
+                  .with_schema(Schemas::ScopeSchema)
       end
 
       def user_message(question, clarifications)

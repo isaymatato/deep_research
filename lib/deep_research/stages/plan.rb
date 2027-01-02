@@ -26,46 +26,6 @@ module DeepResearch
         end
       end
 
-      SCHEMA = {
-        type: "object",
-        properties: {
-          outline: {
-            type: "array",
-            minItems: 1,
-            items: {
-              type: "object",
-              properties: {
-                section: { type: "string" },
-                points: { type: "array", items: { type: "string" } }
-              },
-              required: %w[section points],
-              additionalProperties: false
-            }
-          },
-          subtasks: {
-            type: "array",
-            minItems: 1,
-            items: {
-              type: "object",
-              properties: {
-                objective: { type: "string" },
-                boundaries: { type: "string" },
-                expected_output: { type: "string" },
-                initial_queries: {
-                  type: "array",
-                  minItems: 1,
-                  items: { type: "string" }
-                }
-              },
-              required: %w[objective boundaries expected_output initial_queries],
-              additionalProperties: false
-            }
-          }
-        },
-        required: %w[outline subtasks],
-        additionalProperties: false
-      }.freeze
-
       def initialize(config: DeepResearch.config)
         @config = config
       end
@@ -91,12 +51,7 @@ module DeepResearch
 
         ::RubyLLM.chat(**options)
                   .with_instructions(Prompts.static("stages/plan"))
-                  .with_schema(schema(max_subtasks), validate: validator)
-      end
-
-      def schema(max_subtasks)
-        subtasks = SCHEMA[:properties][:subtasks].merge(maxItems: max_subtasks)
-        SCHEMA.merge(properties: SCHEMA[:properties].merge(subtasks: subtasks))
+                  .with_schema(Schemas::PlanSchema, validate: validator)
       end
 
       def user_message(brief, max_subtasks)
